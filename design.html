@@ -1,0 +1,619 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width,initial-scale=1"/>
+    <title>Map Designer — pillars, edges & buildings</title>
+    <style>
+        :root{
+            --bg:#0f1420; --panel:#121a2a; --line:#2b3142; --muted:#a8b3cf; --text:#e6e6e6;
+            --btn:#1a2236; --accent:#5aa7ff; --ok:#2ad39b; --warn:#ffd057;
+            --pill:#c9d8ff;
+            /* node colors aligned with index.html legend */
+            --gen:#00d084;      /* Generator */
+            --solar:#ffd166;    /* Solar */
+            --wind:#8ee3f5;     /* Wind */
+            --consumer:#6fa8dc; /* Consumer/Charger base */
+            --bat:#d65db1;      /* Battery */
+            --charg:#6fa8dc;    /* Charger (same as consumer) */
+            --sub:#bfbfbf;      /* Substation neutral */
+        }
+        html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;}
+        #wrap{display:flex;height:100%;}
+        #left{flex:1;position:relative}
+        #right{width:340px;border-left:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column}
+        canvas{position:absolute;inset:0}
+
+        #toolbar{
+            padding:12px;display:grid;gap:8px;
+            grid-template-columns:1fr 1fr;
+            border-bottom:1px solid var(--line);
+        }
+        #toolbar button,#toolbar label,#toolbar select,#toolbar input[type="number"]{
+            background:var(--btn);color:var(--text);border:1px solid var(--line);padding:8px;border-radius:8px;cursor:pointer;font-size:14px;
+        }
+        #toolbar button.active{outline:2px solid var(--accent)}
+        #toolbar input[type="file"]{display:none}
+        .hint{grid-column:1 / -1;font-size:12px;color:var(--muted)}
+        .group{grid-column:1 / -1;display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+        .group .wide{grid-column:1 / -1}
+        .subtle{font-size:12px;color:var(--muted)}
+        #log{flex:1;padding:12px;font:12px/1.4 monospace;overflow:auto;white-space:pre-wrap;border-top:1px solid var(--line)}
+        #props{padding:12px;display:grid;gap:8px;border-bottom:1px solid var(--line)}
+        #props h4{margin:0 0 4px 0;font-size:13px;color:var(--muted);font-weight:600}
+        #props .row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+        #props .row > *{min-width:0}
+        #legend{padding:12px;border-bottom:1px solid var(--line)}
+        #legend .item{display:flex;align-items:center;gap:8px;margin:4px 0;font-size:12px;color:var(--muted)}
+        .sw{width:12px;height:12px;border-radius:3px;display:inline-block}
+    </style>
+</head>
+<body>
+<div id="wrap">
+    <div id="left">
+        <canvas id="cv"></canvas>
+    </div>
+    <aside id="right">
+        <div id="toolbar">
+            <button id="mode-drag" title="V – drag/move">Drag (V)</button>
+            <button id="mode-addP" title="A – add pillar">Add pillar (A)</button>
+            <button id="mode-edge" title="E – connect edges">Edge (E)</button>
+            <button id="mode-erase" title="X / Del – delete">Erase (X/Del)</button>
+
+            <div class="group">
+                <button id="mode-addNode-consumer" title="C – add Consumer">Consumer (C)</button>
+                <button id="mode-addNode-charger" title="H – add Charger">Charger (H)</button>
+                <button id="mode-addNode-battery" title="B – add Battery">Battery (B)</button>
+                <button id="mode-addNode-generator" title="G – add Generator">Generator (G)</button>
+                <button id="mode-addNode-solar" title="O – add Solar">Solar (O)</button>
+                <button id="mode-addNode-wind" title="W – add Wind">Wind (W)</button>
+                <button id="mode-addNode-substation" title="U – add Substation">Substation (U)</button>
+            </div>
+
+            <div class="group wide">
+                <button id="btn-import" title="I – Import JSON">Import</button>
+                <input id="file-import" type="file" accept=".json,application/json"/>
+                <button id="btn-export" title="S – Export JSON">Export (S)</button>
+                <button id="btn-clear">Clear</button>
+            </div>
+
+            <label><input type="checkbox" id="snap"/> Snap to grid (24px)</label>
+            <label><input type="checkbox" id="showGrid" checked/> Show grid</label>
+
+            <div class="hint">
+                Hotkeys: V drag, A pillar, E edge, X erase, S export, I import, G toggle grid, ESC cancel edge.
+                Nodes: C consumer, H charger, B battery, G generator, O solar, W wind, U substation.
+                Shift+Click deletes a node. Click a node to edit its power/max.
+            </div>
+        </div>
+
+        <div id="props">
+            <h4>Selected node</h4>
+            <div class="row">
+                <select id="prop-type">
+                    <option value="consumer">Consumer</option>
+                    <option value="charger">Charger</option>
+                    <option value="battery">Battery</option>
+                    <option value="generator">Generator</option>
+                    <option value="solar">Solar</option>
+                    <option value="wind">Wind</option>
+                    <option value="substation">Substation</option>
+                </select>
+                <input id="prop-label" placeholder="Label (optional)"/>
+            </div>
+            <div class="row">
+                <input id="prop-power" type="number" step="1" placeholder="power (e.g. -20)"/>
+                <input id="prop-max" type="number" step="1" placeholder="maxPower (abs)"/>
+            </div>
+            <div class="subtle">Tip: Consumers/Chargers usually negative, Generators/Solar/Wind positive. Battery power is runtime; here set maxPower (±).</div>
+        </div>
+
+        <div id="legend">
+            <div class="item"><span class="sw" style="background:var(--pill)"></span>Pillar • thicker = upgraded (level kept in export)</div>
+            <div class="item"><span class="sw" style="background:var(--ok)"></span>Edge</div>
+            <div class="item"><span class="sw" style="background:var(--gen)"></span>Generator</div>
+            <div class="item"><span class="sw" style="background:var(--solar)"></span>Solar</div>
+            <div class="item"><span class="sw" style="background:var(--wind)"></span>Wind</div>
+            <div class="item"><span class="sw" style="background:var(--consumer)"></span>Consumer / Charger</div>
+            <div class="item"><span class="sw" style="background:var(--bat)"></span>Battery</div>
+            <div class="item"><span class="sw" style="background:var(--sub)"></span>Substation</div>
+        </div>
+
+        <div id="log"></div>
+    </aside>
+</div>
+
+<script>
+    /*
+      Map Designer for index.html
+      Supports:
+        - Pillars: { id, ux, uy, level }
+        - Edges:   { id, a, b, level }
+        - Nodes:   { id, type, ux, uy, power, maxPower, label? }
+      Export format matches index.html loader (nodes in normalized ux/uy; index attaches to nearest pillar).
+    */
+
+    const cv = document.getElementById('cv');
+    const ctx = cv.getContext('2d');
+    const logEl = document.getElementById('log');
+
+    const modes = {
+        DRAG:'drag', ADD_PILLAR:'addP', EDGE:'edge', ERASE:'erase',
+        ADD_NODE:'addNode'
+    };
+    const NodeType = {
+        Consumer:'consumer', Charger:'charger', Battery:'battery',
+        Generator:'generator', Solar:'solar', Wind:'wind', Substation:'substation'
+    };
+
+    let state = {
+        pillars:[],        // {id, ux, uy, level}
+        edges:[],          // {id, a, b, level}
+        nodes:[],          // {id, type, ux, uy, power, maxPower, label?}
+        sel:{kind:null, index:-1}, // selected item for props (kind:'node'|'pillar'|null)
+        hover:null,        // {kind, index}
+        dragging:null,     // {kind,index}
+        mode:modes.DRAG,
+        edgeFrom:null,     // pillar index
+        idCounters:{P:1,E:1,N:1},
+        grid:24, showGrid:true, snap:false,
+        addNodeType:NodeType.Consumer
+    };
+
+    // UI refs
+    const ui = {
+        drag: qs('#mode-drag'),
+        addP: qs('#mode-addP'),
+        edge: qs('#mode-edge'),
+        erase: qs('#mode-erase'),
+        addNodeButtons: {
+            consumer: qs('#mode-addNode-consumer'),
+            charger: qs('#mode-addNode-charger'),
+            battery: qs('#mode-addNode-battery'),
+            generator: qs('#mode-addNode-generator'),
+            solar: qs('#mode-addNode-solar'),
+            wind: qs('#mode-addNode-wind'),
+            substation: qs('#mode-addNode-substation')
+        },
+        btnImport: qs('#btn-import'),
+        fileImport: qs('#file-import'),
+        btnExport: qs('#btn-export'),
+        btnClear:  qs('#btn-clear'),
+        snap:      qs('#snap'),
+        showGrid:  qs('#showGrid'),
+        // props
+        propType:  qs('#prop-type'),
+        propPower: qs('#prop-power'),
+        propMax:   qs('#prop-max'),
+        propLabel: qs('#prop-label')
+    };
+
+    function qs(s){return document.querySelector(s)}
+    function log(s){logEl.textContent = s + "\n" + logEl.textContent}
+
+    // --- layout / resize
+    function resize(){
+        const r = cv.getBoundingClientRect();
+        cv.width = Math.max(600, Math.floor(r.width));
+        cv.height = Math.max(400, Math.floor(r.height));
+        draw();
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function ux2x(ux){ return Math.round(ux * cv.width) }
+    function uy2y(uy){ return Math.round(uy * cv.height) }
+    function x2ux(x){ return Math.max(0, Math.min(1, x / cv.width)) }
+    function y2uy(y){ return Math.max(0, Math.min(1, y / cv.height)) }
+
+    function nextId(prefix){
+        const n = state.idCounters[prefix]++; return prefix + n;
+    }
+
+    // ---------- data ops
+    function addPillarAt(x,y){
+        let px=x, py=y;
+        if(state.snap){ px=Math.round(px/state.grid)*state.grid; py=Math.round(py/state.grid)*state.grid }
+        state.pillars.push({id:nextId('P'), ux:x2ux(px), uy:y2uy(py), level:0});
+        draw();
+    }
+    function pillarAt(x,y){
+        const r=8;
+        for(let i=state.pillars.length-1;i>=0;i--){
+            const p=state.pillars[i];
+            const dx=ux2x(p.ux)-x, dy=uy2y(p.uy)-y;
+            if(dx*dx+dy*dy<=r*r) return i;
+        }
+        return null;
+    }
+    function findEdgeBetween(ai,bi){
+        const a=Math.min(ai,bi), b=Math.max(ai,bi);
+        return state.edges.findIndex(e => e.a===a && e.b===b);
+    }
+    function addEdge(ai,bi){
+        const a=Math.min(ai,bi), b=Math.max(ai,bi);
+        if(a===b) return;
+        if(findEdgeBetween(a,b)>=0) return;
+        state.edges.push({id:nextId('E'), a,b, level:0});
+    }
+    function addNodeAt(type,x,y){
+        let px=x, py=y;
+        if(state.snap){ px=Math.round(px/state.grid)*state.grid; py=Math.round(py/state.grid)*state.grid }
+        // sensible defaults aligned with index.html tools
+        const defaults = {
+            [NodeType.Consumer]:   {power:-15, maxPower:15},
+            [NodeType.Charger]:    {power:-30, maxPower:30},
+            [NodeType.Battery]:    {power:0,   maxPower:40}, // runtime power is set by solver; store capacity (±)
+            [NodeType.Generator]:  {power:80,  maxPower:80},
+            [NodeType.Solar]:      {power:25,  maxPower:25},
+            [NodeType.Wind]:       {power:40,  maxPower:40},
+            [NodeType.Substation]: {power:0,   maxPower:0}
+        };
+        const d = defaults[type] || {power:0, maxPower:0};
+        state.nodes.push({
+            id: nextId('N'),
+            type,
+            ux: x2ux(px), uy: y2uy(py),
+            power: d.power, maxPower: Math.abs(d.maxPower),
+            label: ''
+        });
+        draw();
+    }
+    function deleteAt(x,y){
+        // pillars first
+        const i = pillarAt(x,y);
+        if(i!=null){
+            // remove edges incident
+            state.edges = state.edges.filter(e => e.a!==i && e.b!==i);
+            // fix indices
+            for(const e of state.edges){ if(e.a>i) e.a--; if(e.b>i) e.b--; }
+            state.pillars.splice(i,1);
+            if(state.sel.kind==='pillar' && state.sel.index===i) state.sel={kind:null,index:-1};
+            return;
+        }
+        // try node (square hit)
+        const ni = nodeAt(x,y);
+        if(ni!=null){
+            state.nodes.splice(ni,1);
+            if(state.sel.kind==='node' && state.sel.index===ni) state.sel={kind:null,index:-1};
+            return;
+        }
+        // try edge (near segment)
+        const ei = hitEdge(x,y);
+        if(ei!=null) state.edges.splice(ei,1);
+    }
+
+    function hitEdge(x,y){
+        const tol=6, tol2=tol*tol;
+        for(let i=0;i<state.edges.length;i++){
+            const e=state.edges[i];
+            const p=state.pillars[e.a], q=state.pillars[e.b];
+            const x1=ux2x(p.ux), y1=uy2y(p.uy), x2=ux2x(q.ux), y2=uy2y(q.uy);
+            const d2=distToSegSq(x,y,x1,y1,x2,y2);
+            if(d2<=tol2) return i;
+        }
+        return null;
+    }
+    function distToSegSq(px,py,x1,y1,x2,y2){
+        const vx=x2-x1, vy=y2-y1, wx=px-x1, wy=py-y1;
+        const c1=vx*wx+vy*wy; if(c1<=0) return (px-x1)**2+(py-y1)**2;
+        const c2=vx*vx+vy*vy; if(c2<=c1) return (px-x2)**2+(py-y2)**2;
+        const t=c1/c2; const xx=x1+t*vx, yy=y1+t*vy; return (px-xx)**2+(py-yy)**2;
+    }
+
+    // ---------- drawing
+    function nodeAt(x,y){
+        for(let i=state.nodes.length-1;i>=0;i--){
+            const n=state.nodes[i];
+            const px=ux2x(n.ux), py=uy2y(n.uy), s=nodeSize(n);
+            if(x>=px-s/2 && x<=px+s/2 && y>=py-s/2 && y<=py+s/2) return i;
+        }
+        return null;
+    }
+    function nodeColor(n){
+        switch(n.type){
+            case NodeType.Generator: return getCss('--gen');
+            case NodeType.Solar: return getCss('--solar');
+            case NodeType.Wind: return getCss('--wind');
+            case NodeType.Charger: return getCss('--charg');
+            case NodeType.Consumer: return getCss('--consumer');
+            case NodeType.Battery: return getCss('--bat');
+            case NodeType.Substation: return getCss('--sub');
+            default: return '#999';
+        }
+    }
+    function nodeSize(n){
+        // emphasize batteries a touch
+        return n.type===NodeType.Battery ? 16 : 14;
+    }
+    function getCss(v){ return getComputedStyle(document.documentElement).getPropertyValue(v).trim() || '#888'; }
+
+    function draw(){
+        ctx.clearRect(0,0,cv.width,cv.height);
+        if(state.showGrid) drawGrid();
+
+        // edges
+        ctx.lineWidth=2; ctx.strokeStyle=getCss('--ok');
+        for(const e of state.edges){
+            const a=state.pillars[e.a], b=state.pillars[e.b];
+            ctx.beginPath(); ctx.moveTo(ux2x(a.ux), uy2y(a.uy)); ctx.lineTo(ux2x(b.ux), uy2y(b.uy)); ctx.stroke();
+        }
+
+        // edge preview
+        if(state.mode===modes.EDGE && state.edgeFrom!=null && state.hover && state.hover.kind==='pillar' && state.hover.index!==state.edgeFrom){
+            const a=state.pillars[state.edgeFrom], b=state.pillars[state.hover.index];
+            ctx.setLineDash([6,6]); ctx.strokeStyle=getCss('--warn');
+            ctx.beginPath(); ctx.moveTo(ux2x(a.ux),uy2y(a.uy)); ctx.lineTo(ux2x(b.ux),uy2y(b.uy)); ctx.stroke(); ctx.setLineDash([]);
+        }
+
+        // pillars
+        for(let i=0;i<state.pillars.length;i++){
+            const p=state.pillars[i];
+            const r=(state.sel.kind==='pillar' && state.sel.index===i)?7:6;
+            ctx.fillStyle=getCss('--pill'); ctx.beginPath(); ctx.arc(ux2x(p.ux), uy2y(p.uy), r, 0, Math.PI*2); ctx.fill();
+            ctx.strokeStyle='#0b1220'; ctx.lineWidth=1; ctx.stroke();
+            // level ring
+            if(p.level>0){
+                ctx.strokeStyle=getCss('--accent'); ctx.lineWidth=1;
+                ctx.beginPath(); ctx.arc(ux2x(p.ux), uy2y(p.uy), r+1+p.level, 0, Math.PI*2); ctx.stroke();
+            }
+        }
+
+        // nodes
+        for(let i=0;i<state.nodes.length;i++){
+            const n=state.nodes[i]; const s=nodeSize(n);
+            const x=ux2x(n.ux), y=uy2y(n.uy);
+            ctx.fillStyle=nodeColor(n);
+            ctx.fillRect(x-s/2, y-s/2, s, s);
+            ctx.strokeStyle='#0b1220'; ctx.lineWidth=1; ctx.strokeRect(x-s/2, y-s/2, s, s);
+            // small label
+            if(n.label){
+                ctx.fillStyle='rgba(255,255,255,0.85)';
+                ctx.font='10px system-ui, sans-serif';
+                ctx.textAlign='center';
+                ctx.fillText(n.label, x, y - s/2 - 4);
+            }
+        }
+    }
+
+    function drawGrid(){
+        const g=state.grid;
+        ctx.save(); ctx.strokeStyle='#1f2940'; ctx.lineWidth=1;
+        for(let x=0.5;x<cv.width;x+=g){ ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,cv.height); ctx.stroke(); }
+        for(let y=0.5;y<cv.height;y+=g){ ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(cv.width,y); ctx.stroke(); }
+        ctx.restore();
+    }
+
+    // ---------- mouse / keyboard
+    let lastMouse={x:0,y:0};
+    cv.addEventListener('mousemove',(ev)=>{
+        const rect=cv.getBoundingClientRect(); const x=ev.clientX-rect.left, y=ev.clientY-rect.top; lastMouse={x,y};
+        const pi=pillarAt(x,y); const ni=nodeAt(x,y);
+        if(pi!=null) state.hover={kind:'pillar',index:pi};
+        else if(ni!=null) state.hover={kind:'node',index:ni};
+        else state.hover=null;
+
+        if(state.dragging){
+            if(state.dragging.kind==='pillar' && state.mode===modes.DRAG){
+                let nx=x, ny=y; if(state.snap){ nx=Math.round(nx/state.grid)*state.grid; ny=Math.round(ny/state.grid)*state.grid; }
+                const p=state.pillars[state.dragging.index]; p.ux=x2ux(nx); p.uy=y2uy(ny);
+            } else if(state.dragging.kind==='node' && state.mode===modes.DRAG){
+                let nx=x, ny=y; if(state.snap){ nx=Math.round(nx/state.grid)*state.grid; ny=Math.round(ny/state.grid)*state.grid; }
+                const n=state.nodes[state.dragging.index]; n.ux=x2ux(nx); n.uy=y2uy(ny);
+            }
+        }
+        draw();
+    });
+
+    cv.addEventListener('mousedown',(ev)=>{
+        const rect=cv.getBoundingClientRect(); const x=ev.clientX-rect.left, y=ev.clientY-rect.top;
+        const pi=pillarAt(x,y); const ni=nodeAt(x,y);
+
+        if(state.mode===modes.ADD_PILLAR || state.mode===modes.ADD_P){
+            addPillarAt(x,y); return;
+        }
+        if(state.mode===modes.ERASE){
+            deleteAt(x,y); draw(); return;
+        }
+        if(state.mode===modes.EDGE){
+            if(pi!=null){
+                if(state.edgeFrom==null){ state.edgeFrom=pi; state.sel={kind:'pillar',index:pi}; draw(); }
+                else{
+                    if(pi!==state.edgeFrom) addEdge(state.edgeFrom, pi);
+                    state.edgeFrom=null; state.sel={kind:null,index:-1}; draw();
+                }
+            }else{ state.edgeFrom=null; state.sel={kind:null,index:-1}; draw(); }
+            return;
+        }
+        if(state.mode===modes.ADD_NODE){
+            addNodeAt(state.addNodeType, x, y); return;
+        }
+
+        // DRAG / select
+        if(ni!=null){
+            state.sel={kind:'node', index:ni};
+            state.dragging={kind:'node', index:ni};
+            syncPropsFromSelection();
+        }else if(pi!=null){
+            state.sel={kind:'pillar', index:pi};
+            state.dragging={kind:'pillar', index:pi};
+        }else{
+            state.sel={kind:null, index:-1};
+        }
+        draw();
+    });
+
+    cv.addEventListener('mouseup', ()=>{ state.dragging=null; });
+    cv.addEventListener('mouseleave', ()=>{ state.dragging=null; state.hover=null; draw(); });
+
+    window.addEventListener('keydown', (e)=>{
+        if(e.key==='v'||e.key==='V'){ setMode(modes.DRAG); }
+        else if(e.key==='a'||e.key==='A'){ setMode(modes.ADD_PILLAR); }
+        else if(e.key==='e'||e.key==='E'){ setMode(modes.EDGE); }
+        else if(e.key==='x'||e.key==='X'){ setMode(modes.ERASE); }
+        else if(e.key==='g'||e.key==='G'){ state.showGrid=!state.showGrid; ui.showGrid.checked=state.showGrid; draw(); }
+        else if(e.key==='Escape'){ state.edgeFrom=null; draw(); }
+        else if(e.key==='Delete'||e.key==='Backspace'){
+            if(state.mode!==modes.ADD_NODE && state.mode!==modes.ADD_PILLAR){
+                deleteAt(lastMouse.x, lastMouse.y); draw();
+            }
+        } else if(e.key==='s'||e.key==='S'){ e.preventDefault(); exportJSON(); }
+        else if(e.key==='i'||e.key==='I'){ e.preventDefault(); ui.fileImport.click(); }
+        // node hotkeys
+        else if(e.key==='c'||e.key==='C'){ setAddNodeType(NodeType.Consumer); }
+        else if(e.key==='h'||e.key==='H'){ setAddNodeType(NodeType.Charger); }
+        else if(e.key==='b'||e.key==='B'){ setAddNodeType(NodeType.Battery); }
+        else if(e.key==='g'){ setAddNodeType(NodeType.Generator); }
+        else if(e.key==='o'||e.key==='O'){ setAddNodeType(NodeType.Solar); }
+        else if(e.key==='w'||e.key==='W'){ setAddNodeType(NodeType.Wind); }
+        else if(e.key==='u'||e.key==='U'){ setAddNodeType(NodeType.Substation); }
+    });
+
+    // ---------- mode & UI wiring
+    function clearModeButtons(){
+        for(const b of [ui.drag, ui.addP, ui.edge, ui.erase]) b.classList.remove('active');
+        for(const k in ui.addNodeButtons) ui.addNodeButtons[k].classList.remove('active');
+    }
+    function setMode(m){
+        state.mode = m;
+        clearModeButtons();
+        if(m===modes.DRAG) ui.drag.classList.add('active');
+        else if(m===modes.ADD_PILLAR) ui.addP.classList.add('active');
+        else if(m===modes.EDGE) ui.edge.classList.add('active');
+        else if(m===modes.ERASE) ui.erase.classList.add('active');
+        else if(m===modes.ADD_NODE){
+            // highlight current node tool button
+            (ui.addNodeButtons[state.addNodeType] || ui.addNodeButtons.consumer).classList.add('active');
+        }
+        if(m!==modes.EDGE) state.edgeFrom=null;
+        draw();
+    }
+    function setAddNodeType(t){
+        state.addNodeType=t;
+        setMode(modes.ADD_NODE);
+    }
+
+    ui.drag.onclick = ()=>setMode(modes.DRAG);
+    ui.addP.onclick = ()=>setMode(modes.ADD_PILLAR);
+    ui.edge.onclick = ()=>setMode(modes.EDGE);
+    ui.erase.onclick = ()=>setMode(modes.ERASE);
+
+    ui.addNodeButtons.consumer.onclick = ()=>setAddNodeType(NodeType.Consumer);
+    ui.addNodeButtons.charger.onclick  = ()=>setAddNodeType(NodeType.Charger);
+    ui.addNodeButtons.battery.onclick  = ()=>setAddNodeType(NodeType.Battery);
+    ui.addNodeButtons.generator.onclick= ()=>setAddNodeType(NodeType.Generator);
+    ui.addNodeButtons.solar.onclick    = ()=>setAddNodeType(NodeType.Solar);
+    ui.addNodeButtons.wind.onclick     = ()=>setAddNodeType(NodeType.Wind);
+    ui.addNodeButtons.substation.onclick=()=>setAddNodeType(NodeType.Substation);
+
+    ui.snap.onchange = ()=>{ state.snap = ui.snap.checked; };
+    ui.showGrid.onchange = ()=>{ state.showGrid = ui.showGrid.checked; draw(); };
+    ui.btnClear.onclick = ()=>{
+        if(confirm('Clear canvas?')){
+            state.pillars=[]; state.edges=[]; state.nodes=[];
+            state.sel={kind:null,index:-1}; state.edgeFrom=null; state.idCounters={P:1,E:1,N:1}; draw();
+        }
+    };
+    ui.btnExport.onclick = exportJSON;
+    ui.btnImport.onclick = ()=>ui.fileImport.click();
+    ui.fileImport.onchange = async (e)=>{
+        const f=e.target.files[0]; if(!f) return;
+        const txt = await f.text();
+        try{
+            const obj=JSON.parse(txt); importJSON(obj);
+            log('Imported '+f.name);
+        }catch(err){ alert('Invalid JSON: '+err.message); }
+        finally{ ui.fileImport.value=''; }
+    };
+
+    // ---------- props panel (selected node)
+    function syncPropsFromSelection(){
+        if(state.sel.kind!=='node'){ ui.propType.value='consumer'; ui.propPower.value=''; ui.propMax.value=''; ui.propLabel.value=''; return; }
+        const n=state.nodes[state.sel.index];
+        ui.propType.value = n.type;
+        ui.propPower.value = (n.power ?? 0);
+        ui.propMax.value = (n.maxPower ?? Math.abs(n.power||0));
+        ui.propLabel.value = n.label || '';
+    }
+    ui.propType.onchange = ()=>{
+        if(state.sel.kind!=='node') return;
+        const n=state.nodes[state.sel.index];
+        n.type = ui.propType.value;
+        draw();
+    };
+    ui.propPower.onchange = ()=>{
+        if(state.sel.kind!=='node') return;
+        const n=state.nodes[state.sel.index];
+        const v = Number(ui.propPower.value); if(Number.isFinite(v)) n.power=v;
+        draw();
+    };
+    ui.propMax.onchange = ()=>{
+        if(state.sel.kind!=='node') return;
+        const n=state.nodes[state.sel.index];
+        const v = Number(ui.propMax.value); if(Number.isFinite(v)) n.maxPower=Math.abs(v);
+        draw();
+    };
+    ui.propLabel.onchange = ()=>{
+        if(state.sel.kind!=='node') return;
+        const n=state.nodes[state.sel.index];
+        n.label = ui.propLabel.value || '';
+        draw();
+    };
+
+    // ---------- import/export
+    function importJSON(obj){
+        const pillars = obj.pillars || (obj.state && obj.state.pillars) || [];
+        const edges   = obj.edges   || (obj.state && obj.state.edges)   || [];
+        const nodes   = obj.nodes   || (obj.state && obj.state.nodes)   || [];
+
+        state.pillars = pillars.map((p,i)=>({
+            id: p.id ?? ('P'+(i+1)),
+            ux: ('ux' in p) ? p.ux : (('cx' in p && cv.width)? (p.cx/cv.width) : 0.5),
+            uy: ('uy' in p) ? p.uy : (('cy' in p && cv.height)? (p.cy/cv.height) : 0.5),
+            level: p.level ?? 0
+        }));
+
+        state.edges = edges.map((e,i)=>({
+            id: e.id ?? ('E'+(i+1)),
+            a: e.a ?? 0, b: e.b ?? 0,
+            level: e.level ?? 0
+        })).filter(e => e.a>=0 && e.b>=0 && e.a<state.pillars.length && e.b<state.pillars.length);
+
+        state.nodes = nodes.map((n,i)=>({
+            id: n.id ?? ('N'+(i+1)),
+            type: n.type ?? NodeType.Consumer,
+            ux: ('ux' in n) ? n.ux : (('x' in n && cv.width)? (n.x/cv.width) : 0.5),
+            uy: ('uy' in n) ? n.uy : (('y' in n && cv.height)? (n.y/cv.height) : 0.5),
+            power: n.power ?? 0,
+            maxPower: n.maxPower ?? Math.abs(n.power ?? 0),
+            label: n.label ?? ''
+        }));
+
+        // rebuild counters to avoid collisions
+        const getNumTail = s => parseInt(String(s||'').replace(/^[A-Za-z_]+/,''))||0;
+        state.idCounters.P = 1 + state.pillars.reduce((m,p)=>Math.max(m, getNumTail(p.id)), 0);
+        state.idCounters.E = 1 + state.edges.reduce  ((m,e)=>Math.max(m, getNumTail(e.id)), 0);
+        state.idCounters.N = 1 + state.nodes.reduce  ((m,n)=>Math.max(m, getNumTail(n.id)), 0);
+
+        state.sel={kind:null,index:-1};
+        draw();
+    }
+
+    function exportJSON(){
+        const out = {
+            pillars: state.pillars.map(p=>({id:p.id, ux:p.ux, uy:p.uy, level:p.level||0})),
+            edges:   state.edges.map(e=>({id:e.id, a:e.a, b:e.b, level:e.level||0})),
+            nodes:   state.nodes.map(n=>({id:n.id, type:n.type, ux:n.ux, uy:n.uy, power:n.power||0, maxPower:n.maxPower||Math.abs(n.power||0), label:n.label||''}))
+        };
+        const blob = new Blob([JSON.stringify(out, null, 2)], {type:'application/json'});
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href=url; a.download='map.json'; document.body.appendChild(a); a.click(); a.remove();
+        URL.revokeObjectURL(url);
+        log('Exported map.json ('+blob.size+' bytes)');
+    }
+
+    // ---------- start
+    setMode(modes.DRAG);
+</script>
+</body>
+</html>

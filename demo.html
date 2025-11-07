@@ -1,0 +1,2189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <title>Grid Demo - Simple Distribution Optimizer</title>
+    <style>
+        :root {
+            --bg: #f6f8fb;
+            --panel: #ffffff;
+            --text: #1b1f24;
+            --muted: #6b7785;
+            --accent: #1565c0;
+            --danger: #d32f2f;
+            --good: #2e7d32;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        html, body {
+            height: 100%;
+            margin: 0;
+            background: var(--bg);
+            color: var(--text);
+            font-family: Inter, ui-sans-serif, system-ui, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji";
+        }
+
+        .app {
+            display: grid;
+            grid-template-columns: 280px 1fr 320px;
+            grid-template-rows: auto 1fr;
+            grid-template-areas:
+        "toolbar toolbar toolbar"
+        "left canvas right";
+            height: 100%;
+        }
+
+        header.toolbar {
+            grid-area: toolbar;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 10px;
+            background: var(--panel);
+            border-bottom: 1px solid #e6ebf3;
+            box-shadow: 0 1px 0 rgba(20, 30, 60, 0.06);
+            position: sticky;
+            top: 0;
+            z-index: 3;
+        }
+
+        header.toolbar .group {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            margin-right: 16px;
+        }
+
+        header.toolbar button {
+            background: #ffffff;
+            color: var(--text);
+            border: 1px solid #d0d7e2;
+            border-radius: 8px;
+            padding: 8px 10px;
+            cursor: pointer;
+            font-size: 13px;
+            box-shadow: 0 1px 0 rgba(20, 30, 60, 0.04);
+        }
+
+        header.toolbar button.active {
+            outline: 2px solid var(--accent);
+        }
+
+        header.toolbar button:hover {
+            background: #f3f7fc;
+            border-color: #b8c6d8;
+        }
+
+        .left {
+            grid-area: left;
+            padding: 10px;
+            background: var(--panel);
+            border-right: 1px solid #e6ebf3;
+        }
+
+        .right {
+            grid-area: right;
+            padding: 10px;
+            background: var(--panel);
+            border-left: 1px solid #e6ebf3;
+        }
+
+        .metric {
+            display: grid;
+            grid-template-columns: 1fr auto;
+            gap: 6px;
+            padding: 6px 0;
+            border-bottom: 1px dashed #e6ebf3;
+        }
+
+        .metric .label {
+            color: var(--muted);
+        }
+
+        .metric .value {
+            font-weight: 600;
+        }
+
+        .legend {
+            margin-top: 12px;
+            padding-top: 10px;
+            border-top: 1px dashed #e6ebf3;
+        }
+
+        .legend-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin: 6px 0;
+            color: var(--muted);
+            font-size: 13px;
+        }
+
+        .swatch {
+            width: 14px;
+            height: 14px;
+            border-radius: 3px;
+            display: inline-block;
+        }
+
+        .canvas-wrap {
+            grid-area: canvas;
+            position: relative;
+        }
+
+        canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+            background:
+              radial-gradient(800px 400px at 50% -10%, rgba(21,101,192,0.06) 0%, rgba(21,101,192,0) 60%),
+              repeating-linear-gradient(0deg, rgba(27,31,36,0.05) 0, rgba(27,31,36,0.05) 1px, transparent 1px, transparent 24px),
+              repeating-linear-gradient(90deg, rgba(27,31,36,0.05) 0, rgba(27,31,36,0.05) 1px, transparent 1px, transparent 24px),
+              var(--bg);
+        }
+
+        .hint {
+            font-size: 12px;
+            color: var(--muted);
+            margin-top: 6px;
+        }
+
+        .small {
+            font-size: 12px;
+            color: var(--muted);
+        }
+
+        .divider {
+            height: 1px;
+            background: #e6ebf3;
+            margin: 8px 0;
+        }
+    </style>
+</head>
+<body>
+<div class="app">
+    <header class="toolbar">
+        <div class="group">
+            <button id="tool-select" class="active" title="Select / Upgrade (click pillar)">Select/Upgrade</button>
+            <button id="tool-charger" title="Place Electric Car Charger (demand)">Charger</button>
+            <button id="tool-battery" title="Place Battery (flex)">Battery</button>
+            <button id="tool-solar" title="Place Solar (gen)">Solar</button>
+            <button id="tool-wind" title="Place Wind (gen)">Wind</button>
+        </div>
+        <div class="group">
+            <button id="btn-solve" title="Optimize routes & upgrades">Solve</button>
+            <button id="btn-reset" title="Reset to initial network">Reset</button>
+            <button id="btn-random" title="Generate new random scenario">Randomize</button>
+            <button id="btn-load" title="Load configuration from JSON">Load Config</button>
+            <button id="btn-export" title="Export current configuration">Export</button>
+        </div>
+        <input type="file" id="file-input" accept=".json" style="display:none"/>
+        <div class="small">Hint: Right-click a pillar to downgrade. Shift+Click removes a placed asset.</div>
+    </header>
+
+    <aside class="left">
+        <h3>Scenario</h3>
+        <div class="metric">
+            <div class="label">Supplies</div>
+            <div class="value" id="m-sup">0</div>
+        </div>
+        <div class="metric">
+            <div class="label">Demands</div>
+            <div class="value" id="m-dem">0</div>
+        </div>
+        <div class="metric">
+            <div class="label">Net Balance</div>
+            <div class="value" id="m-bal">0</div>
+        </div>
+        <div class="divider"></div>
+        <div class="metric">
+            <div class="label">Losses</div>
+            <div class="value" id="m-loss">0</div>
+        </div>
+        <div class="metric">
+            <div class="label">Overloaded Edges</div>
+            <div class="value" id="m-ovl">0</div>
+        </div>
+        <div class="metric">
+            <div class="label">Unmet Demand</div>
+            <div class="value" id="m-unmet">0</div>
+        </div>
+        <div class="metric">
+            <div class="label">Change Price</div>
+            <div class="value" id="m-price">0</div>
+        </div>
+        <div class="hint">Objective priorities: 1) Stability (no unmet or overload), 2) Losses, 3) Price for changes.
+        </div>
+
+        <div class="legend">
+            <h4>Legend</h4>
+            <div class="legend-row"><span class="swatch" style="background:#c9d1ff"></span> Pillar (circle) – thicker =
+                upgraded
+            </div>
+            <div class="legend-row"><span class="swatch" style="background:#00d084"></span> Generator (square)</div>
+            <div class="legend-row"><span class="swatch" style="background:#ffd166"></span> Solar (square)</div>
+            <div class="legend-row"><span class="swatch" style="background:#8ee3f5"></span> Wind (square)</div>
+            <div class="legend-row"><span class="swatch" style="background:#6fa8dc"></span> Consumer/Charger (square)
+            </div>
+            <div class="legend-row"><span class="swatch" style="background:#d65db1"></span> Battery (square)</div>
+            <div class="legend-row"><span class="swatch" style="background:#39d98a"></span> Edge green: low utilization
+            </div>
+            <div class="legend-row"><span class="swatch" style="background:#ff6b6b"></span> Edge red: overloaded</div>
+        </div>
+    </aside>
+
+    <div class="canvas-wrap">
+        <canvas id="cv"></canvas>
+    </div>
+
+    <aside class="right" id="right">
+        <h3>Tool</h3>
+        <div id="tool-desc" class="small">Select/Upgrade: click pillars to upgrade. Shift+Click to remove asset.
+            Right-click to downgrade pillar.
+        </div>
+        <div class="divider"></div>
+        <div class="small" id="hover-info">Hover something…</div>
+    </aside>
+</div>
+
+<script>
+    // Simple Grid + Flow Optimizer
+    // Notes:
+    // - Units are abstract (think kW). Losses use R * I^2. Edges undirected.
+    // - Pillar upgrade levels increase capacity. Solver may upgrade pillars to remove overloads.
+
+    const W = { // UI/World constants
+        gridCols: 12,
+        gridRows: 8,
+        padding: 30,
+        pillarRadiusBase: 4,
+        pillarRadiusPerLvl: 2,
+        edgeBaseCap: 80, // base capacity per edge at pillar level 0
+        pillarLevelCaps: [1.0, 1.6, 2.5, 4.0, 6.4, 10.0], // multiplier per pillar level
+        edgeLevelCaps: [1.0, 1.4, 2.0, 2.8, 3.8, 5.0], // multiplier per EDGE upgrade level
+        maxAbsoluteCap: 800, // hard cap even at max level
+        edgeResistance: 1.0, // Ohm-like factor per edge
+        pillarCount: 60, // number of pillars for organic network (used in random generation)
+        kNearest: 1, // extra k-nearest edges per pillar on top of MST (reduced for cleaner networks)
+        congestionK: 6.0, // weight for congested edges in pathing
+        flowChunk: 10, // routing chunk size
+        maxSolverIters: 1000, // higher limit to allow full routing on big scenarios
+        upgradeCostBase: 10, // base cost per upgrade
+        upgradeCostExponent: 1.8, // exponential scaling for higher levels
+        edgeUpgradeCostBase: 8,
+        edgeUpgradeCostExponent: 1.6,
+        solverIterations: 800, // iterations per solve run
+        solverTemperature: 100, // simulated annealing temperature
+        solverCooling: 0.995, // cooling rate per iteration
+        pillarAddCost: 100, // cost to add new pillar
+        edgeAddCost: 50, // cost to add new edge
+    };
+
+    // ---- time-series sim knobs ----
+    Object.assign(W, {
+        useTimeSeries: true,     // turn ON day simulation for loss
+        simHoursSolve: 8,        // speed during SA
+        simHoursFinal: 24,       // full report after solve
+        dtHours: 1,              // step size (h)
+        battEtaCharge: 0.95,     // efficiency
+        battEtaDisch: 0.95
+    });
+
+    // usage stats live here after simulateDay()
+    // internal guard to prevent routeOnly from re-overriding battery powers during time-sim
+    W.disableBatteryAutoDispatch = false;
+
+
+    const Tool = {
+        Select: 'select', Charger: 'charger', Battery: 'battery', Solar: 'solar', Wind: 'wind'
+    };
+
+    const NodeType = {
+        Consumer: 'consumer',
+        Substation: 'substation',
+        Generator: 'generator',
+        Charger: 'charger',
+        Battery: 'battery',
+        Solar: 'solar',
+        Wind: 'wind'
+    };
+
+    // Global state
+    const state = {
+        tool: Tool.Select,
+        baseline: null, // snapshot for change price and reset
+        pillars: [], // {id, cx, cy, gridX, gridY, level, ux, uy}
+        edges: [], // {a, b, id, level}
+        flows: new Map(), // key edgeId -> magnitude
+        nodes: [], // assets: {id, type, x, y, power, maxPower?, pillarId}
+        connectors: [], // {nodeId, pillarId}
+        hover: null,
+        canvas: null,
+        ctx: null,
+        view: {w: 0, h: 0, cellW: 0, cellH: 0},
+        lastRouting: {unmet: 0, totalSup: 0, totalDem: 0},
+        solving: false,
+        solverState: null, // {iteration, bestScore, currentScore, history}
+    };
+
+    state.edgeUsage = new Map();
+
+
+    function randRange(min, max) {
+        return Math.random() * (max - min) + min;
+    }
+
+    function clamp(v, a, b) {
+        return Math.max(a, Math.min(b, v));
+    }
+
+    function lerp(a, b, t) {
+        return a + (b - a) * t;
+    }
+
+    // Image cache for node icons
+    const IMG = {};
+    function loadImages() {
+        const paths = {
+            coal: 'images/coal.png',
+            radioactive: 'images/radioactive.png',
+            'solar-panel': 'images/solar-panel.png',
+            'wind-power': 'images/wind-power.png',
+            home: 'images/home.png',
+            apartment: 'images/apartmement.png',
+            car: 'images/car.png'
+        };
+        for (const [k, src] of Object.entries(paths)) {
+            const img = new Image();
+            img.onload = () => { /* trigger redraw when ready */ draw(); };
+            img.src = src;
+            IMG[k] = img;
+        }
+    }
+
+    function assignNodeIcon(node) {
+        switch (node.type) {
+            case NodeType.Generator:
+                node.iconKey = (Math.random() < 0.5) ? 'coal' : 'radioactive';
+                break;
+            case NodeType.Solar:
+                node.iconKey = 'solar-panel';
+                break;
+            case NodeType.Wind:
+                node.iconKey = 'wind-power';
+                break;
+            case NodeType.Consumer:
+                node.iconKey = (Math.random() < 0.5) ? 'home' : 'apartment';
+                break;
+            case NodeType.Charger:
+                node.iconKey = 'car';
+                break;
+            default:
+                // Other types keep default square visuals
+                node.iconKey = null;
+        }
+    }
+
+    function init() {
+        state.canvas = document.getElementById('cv');
+        state.ctx = state.canvas.getContext('2d');
+        resizeCanvas();
+        window.addEventListener('resize', resizeCanvas);
+
+        loadImages();
+        setupToolbar();
+        generateScenario();
+
+        // Don't auto-solve on init
+        snapshotBaseline();
+        requestAnimationFrame(loop);
+    }
+
+    function setupToolbar() {
+        const setTool = (t) => {
+            state.tool = t;
+            for (const id of ['tool-select', 'tool-charger', 'tool-battery', 'tool-solar', 'tool-wind']) {
+                document.getElementById(id).classList.remove('active');
+            }
+            const map = {
+                select: 'tool-select',
+                charger: 'tool-charger',
+                battery: 'tool-battery',
+                solar: 'tool-solar',
+                wind: 'tool-wind'
+            };
+            document.getElementById(map[t]).classList.add('active');
+            const descMap = {
+                select: 'Select/Upgrade: click pillars to upgrade. Shift+Click to remove asset. Right-click to downgrade pillar.',
+                charger: 'Place Electric Car Charger: click on canvas to add demand (default 30).',
+                battery: 'Place Battery: flexible +/- 40 by default. Solver uses it to balance net.',
+                solar: 'Place Solar Plant: small generator ~25 by default.',
+                wind: 'Place Wind Farm: medium generator ~40 by default.'
+            };
+            document.getElementById('tool-desc').textContent = descMap[t];
+        };
+        document.getElementById('tool-select').onclick = () => setTool(Tool.Select);
+        document.getElementById('tool-charger').onclick = () => setTool(Tool.Charger);
+        document.getElementById('tool-battery').onclick = () => setTool(Tool.Battery);
+        document.getElementById('tool-solar').onclick = () => setTool(Tool.Solar);
+        document.getElementById('tool-wind').onclick = () => setTool(Tool.Wind);
+
+        document.getElementById('btn-solve').onclick = () => runSolve();
+        document.getElementById('btn-reset').onclick = () => resetToBaseline();
+        document.getElementById('btn-random').onclick = () => {
+            generateScenario();
+            snapshotBaseline();
+        };
+        document.getElementById('btn-load').onclick = () => document.getElementById('file-input').click();
+        document.getElementById('btn-export').onclick = () => exportConfig();
+        document.getElementById('file-input').onchange = (e) => loadConfigFromFile(e);
+
+        // Canvas interactions
+        state.canvas.addEventListener('mousemove', onMouseMove);
+        state.canvas.addEventListener('mouseleave', () => state.hover = null);
+        state.canvas.addEventListener('click', onClick);
+        state.canvas.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            onRightClick(e);
+        });
+    }
+
+    function resizeCanvas() {
+        const wrap = state.canvas.parentElement;
+        state.canvas.width = wrap.clientWidth;
+        state.canvas.height = wrap.clientHeight;
+        state.view.w = state.canvas.width;
+        state.view.h = state.canvas.height;
+        state.view.cellW = (state.view.w - 2 * W.padding) / (W.gridCols - 1);
+        state.view.cellH = (state.view.h - 2 * W.padding) / (W.gridRows - 1);
+        if (state.pillars.length) positionPillars();
+    }
+
+    function positionPillars() {
+        // Map normalized pillar positions (ux,uy in [0,1]) into pixels respecting padding
+        const w = Math.max(10, state.view.w - 2 * W.padding);
+        const h = Math.max(10, state.view.h - 2 * W.padding);
+        for (const p of state.pillars) {
+            const ux = p.ux != null ? p.ux : 0;
+            const uy = p.uy != null ? p.uy : 0;
+            p.cx = W.padding + ux * w;
+            p.cy = W.padding + uy * h;
+        }
+    }
+
+    function newId(prefix) {
+        return prefix + '_' + Math.random().toString(36).slice(2, 9);
+    }
+
+    function buildOrganicNetwork() {
+        // Create pillars at organic random positions with minimum separation; build edges via MST + kNN
+        const N = W.pillarCount;
+        const minSep = 0.06; // in normalized units
+        const pillars = [];
+        const triesMax = 5000;
+        let tries = 0;
+        while (pillars.length < N && tries < triesMax) {
+            tries++;
+            const ux = Math.random();
+            const uy = Math.random();
+            // enforce padding in normalized space too (0.03)
+            if (ux < 0.03 || ux > 0.97 || uy < 0.03 || uy > 0.97) continue;
+            let ok = true;
+            for (const p of pillars) {
+                const dx = ux - p.ux, dy = uy - p.uy;
+                if (dx * dx + dy * dy < minSep * minSep) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (!ok) continue;
+            pillars.push({id: newId('P'), ux, uy, cx: 0, cy: 0, level: 0});
+        }
+        // If we failed to place enough with separation, fill the rest without the minSep constraint
+        while (pillars.length < N) {
+            const ux = Math.random();
+            const uy = Math.random();
+            pillars.push({id: newId('P'), ux, uy, cx: 0, cy: 0, level: 0});
+        }
+        state.pillars = pillars;
+        positionPillars();
+
+        // Build edges: MST for connectivity (Prim's, O(N^2)), then add k-nearest
+        const inTree = new Array(N).fill(false);
+        const best = new Array(N).fill(Infinity);
+        const parent = new Array(N).fill(-1);
+        best[0] = 0; // start at 0
+        for (let i = 0; i < N; i++) {
+            // pick u not in tree with smallest best[u]
+            let u = -1, bv = Infinity;
+            for (let j = 0; j < N; j++) if (!inTree[j] && best[j] < bv) {
+                bv = best[j];
+                u = j;
+            }
+            if (u === -1) break;
+            inTree[u] = true;
+            // relax neighbors (complete graph)
+            for (let v = 0; v < N; v++) if (!inTree[v]) {
+                const dx = pillars[u].ux - pillars[v].ux;
+                const dy = pillars[u].uy - pillars[v].uy;
+                const d2 = dx * dx + dy * dy;
+                if (d2 < best[v]) {
+                    best[v] = d2;
+                    parent[v] = u;
+                }
+            }
+        }
+        const edgeSet = new Set();
+        const edges = [];
+        const key = (a, b) => a < b ? `${a}-${b}` : `${b}-${a}`;
+        for (let v = 1; v < N; v++) {
+            const u = parent[v];
+            if (u !== -1) {
+                const k = key(u, v);
+                if (!edgeSet.has(k)) {
+                    edgeSet.add(k);
+                    edges.push({id: newId('E'), a: u, b: v});
+                }
+            }
+        }
+        // Add k-nearest neighbors per node
+        const K = Math.max(0, W.kNearest | 0);
+        if (K > 0) {
+            for (let i = 0; i < N; i++) {
+                const dists = [];
+                for (let j = 0; j < N; j++) if (j !== i) {
+                    const dx = pillars[i].ux - pillars[j].ux;
+                    const dy = pillars[i].uy - pillars[j].uy;
+                    const d2 = dx * dx + dy * dy;
+                    dists.push({j, d2});
+                }
+                dists.sort((a, b) => a.d2 - b.d2);
+                for (let t = 0; t < Math.min(K, dists.length); t++) {
+                    const j = dists[t].j;
+                    const k2 = key(i, j);
+                    if (!edgeSet.has(k2)) {
+                        edgeSet.add(k2);
+                        edges.push({id: newId('E'), a: Math.min(i, j), b: Math.max(i, j)});
+                    }
+                }
+            }
+        }
+        state.edges = edges.map(e => ({...e, level: 0}));
+        state.flows = new Map();
+    }
+
+    function connectNodeToNearestPillar(node) {
+        let best = null, bestD = 1e9;
+        for (let i = 0; i < state.pillars.length; i++) {
+            const p = state.pillars[i];
+            const dx = node.x - p.cx, dy = node.y - p.cy;
+            const d = Math.hypot(dx, dy);
+            if (d < bestD) {
+                bestD = d;
+                best = i;
+            }
+        }
+        node.pillarId = best;
+        state.connectors.push({nodeId: node.id, pillarId: best});
+    }
+
+    function randomPlaceNode(type, power, maxPower) {
+        const pad = 50;
+        const node = {
+            id: newId('N'),
+            type,
+            x: randRange(pad, state.view.w - pad),
+            y: randRange(pad, state.view.h - pad),
+            power,
+            maxPower: maxPower ?? Math.abs(power),
+            pillarId: null
+        };
+        assignNodeIcon(node);
+        connectNodeToNearestPillar(node);
+        state.nodes.push(node);
+        return node;
+    }
+
+    function generateScenario() {
+        buildOrganicNetwork();
+        state.nodes = [];
+        state.connectors = [];
+
+        // Place baseline nodes
+        // Generators
+        randomPlaceNode(NodeType.Generator, 120);
+        randomPlaceNode(NodeType.Generator, 100);
+        // Substations (neutral for now, just for visuals)
+        for (let i = 0; i < 3; i++) randomPlaceNode(NodeType.Substation, 0);
+        // Consumers
+        for (let i = 0; i < 20; i++) randomPlaceNode(NodeType.Consumer, -randRange(8, 20));
+
+        updateMetrics();
+    }
+
+    function loadConfigFromFile(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            try {
+                const config = JSON.parse(e.target.result);
+                loadConfig(config);
+            } catch (err) {
+                alert('Error parsing JSON: ' + err.message);
+            }
+        };
+        reader.readAsText(file);
+        event.target.value = ''; // Reset input
+    }
+
+    function loadConfig(config) {
+        // Load pillars
+        if (config.pillars && Array.isArray(config.pillars)) {
+            state.pillars = config.pillars.map(p => ({
+                id: p.id || newId('P'),
+                ux: p.ux || p.x || 0, // support both ux and x for normalized coords
+                uy: p.uy || p.y || 0,
+                cx: 0,
+                cy: 0,
+                level: p.level || 0
+            }));
+            positionPillars();
+        }
+
+        // Load edges
+        if (config.edges && Array.isArray(config.edges)) {
+            state.edges = config.edges.map(e => ({
+                id: e.id || newId('E'),
+                a: e.a,
+                b: e.b,
+                level: e.level || 0
+            }));
+        }
+
+        // Load nodes
+        state.nodes = [];
+        state.connectors = [];
+        if (config.nodes && Array.isArray(config.nodes)) {
+            for (const n of config.nodes) {
+                // Support both normalized (ux/uy) and pixel (x/y) coordinates
+                let x, y;
+                if (n.ux !== undefined && n.uy !== undefined) {
+                    const w = Math.max(10, state.view.w - 2 * W.padding);
+                    const h = Math.max(10, state.view.h - 2 * W.padding);
+                    x = W.padding + n.ux * w;
+                    y = W.padding + n.uy * h;
+                } else {
+                    x = n.x || randRange(50, state.view.w - 50);
+                    y = n.y || randRange(50, state.view.h - 50);
+                }
+
+                const node = {
+                    id: n.id || newId('N'),
+                    type: n.type || NodeType.Consumer,
+                    x,
+                    y,
+                    power: n.power || 0,
+                    maxPower: n.maxPower || Math.abs(n.power || 0),
+                    pillarId: null
+                };
+                assignNodeIcon(node);
+                connectNodeToNearestPillar(node);
+                state.nodes.push(node);
+            }
+        }
+
+        state.flows = new Map();
+        state.solving = false;
+        state.solverState = null;
+        snapshotBaseline();
+        updateMetrics();
+        draw();
+    }
+
+    function exportConfig() {
+        // Normalize node positions to 0-1 range for portability
+        const w = Math.max(10, state.view.w - 2 * W.padding);
+        const h = Math.max(10, state.view.h - 2 * W.padding);
+
+        const config = {
+            version: "1.0",
+            pillars: state.pillars.map(p => ({
+                id: p.id,
+                ux: p.ux,
+                uy: p.uy,
+                level: p.level
+            })),
+            edges: state.edges.map(e => ({
+                id: e.id,
+                a: e.a,
+                b: e.b,
+                level: e.level || 0
+            })),
+            nodes: state.nodes.map(n => ({
+                id: n.id,
+                type: n.type,
+                ux: (n.x - W.padding) / w,
+                uy: (n.y - W.padding) / h,
+                power: n.power,
+                maxPower: n.maxPower
+            }))
+        };
+
+        const json = JSON.stringify(config, null, 2);
+        const blob = new Blob([json], {type: 'application/json'});
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'grid-config.json';
+        a.click();
+        URL.revokeObjectURL(url);
+    }
+
+    function snapshotBaseline() {
+        state.baseline = {
+            pillars: state.pillars.map(p => ({id: p.id, level: p.level})),
+            edges: state.edges.map(e => ({id: e.id, level: e.level || 0})),
+            nodes: state.nodes.filter(n => [NodeType.Generator, NodeType.Substation, NodeType.Consumer].includes(n.type)).map(n => ({id: n.id})),
+        };
+    }
+
+    function resetToBaseline() {
+        if (!state.baseline) {
+            generateScenario();
+            snapshotBaseline();
+            return;
+        }
+        // Reset pillars
+        const levelMap = new Map(state.baseline.pillars.map(p => [p.id, p.level]));
+        for (const p of state.pillars) {
+            p.level = levelMap.get(p.id) ?? 0;
+        }
+        // Reset edge upgrade levels
+        const eLevelMap = new Map(state.baseline.edges.map(e => [e.id, e.level || 0]));
+        for (const e of state.edges) {
+            e.level = eLevelMap.get(e.id) ?? 0;
+        }
+        // Remove user assets (those not in baseline node ids)
+        const baseIds = new Set(state.baseline.nodes.map(n => n.id));
+        state.nodes = state.nodes.filter(n => baseIds.has(n.id));
+        state.connectors = state.connectors.filter(c => baseIds.has(c.nodeId));
+        // Clear flows and solver state
+        state.flows = new Map();
+        state.solving = false;
+        state.solverState = null;
+        updateMetrics();
+        draw();
+    }
+
+    function getEdgeKey(e) {
+        return e.id;
+    }
+
+    function edgeCapacity(e) {
+        const a = state.pillars[e.a];
+        const b = state.pillars[e.b];
+        const pLevel = Math.min(a.level || 0, b.level || 0);
+        const pMult = W.pillarLevelCaps[pLevel] ?? 1.0;
+        const eLevel = e.level || 0;
+        const eMult = W.edgeLevelCaps[eLevel] ?? 1.0;
+        const theoretical = W.edgeBaseCap * pMult * eMult;
+        return Math.min(theoretical, W.maxAbsoluteCap);
+    }
+
+    function edgeResistance(e) {
+        // Scale resistance with normalized edge length so longer spans cost more
+        const pa = state.pillars[e.a];
+        const pb = state.pillars[e.b];
+        const dx = (pa.ux ?? 0) - (pb.ux ?? 0);
+        const dy = (pa.uy ?? 0) - (pb.uy ?? 0);
+        const d = Math.hypot(dx, dy); // 0..~1.4
+        return W.edgeResistance * (1 + 3 * d);
+    }
+
+    function clearFlows() {
+        state.flows = new Map();
+    }
+
+    function addFlowOnPath(path, amount){
+        for (let i = 0; i < path.length - 1; i++){
+            const e = findEdgeBetween(path[i], path[i+1]);
+            if (!e) continue;
+            const key = getEdgeKey(e);
+            const cur = state.flows.get(key) || 0;
+            state.flows.set(key, cur + Math.abs(amount));
+        }
+    }
+
+
+    function utilization(edge){
+        const f = state.flows.get(getEdgeKey(edge)) || 0; // signed
+        return Math.abs(f) / edgeCapacity(edge);
+    }
+
+    function congestionWeight(edge) {
+        const u = utilization(edge);
+        // Base cost from resistance, with congestion surcharge; strongly penalize overload
+        const overloadPenalty = u > 1 ? 50 * (u - 1) : 0;
+        return edgeResistance(edge) * (1 + W.congestionK * u * u) + overloadPenalty;
+    }
+
+    function findEdgeBetween(ai, bi) {
+        // Edges are only between neighbors; look up quickly by scanning (OK for small grid)
+        const a = Math.min(ai, bi), b = Math.max(ai, bi);
+        for (const e of state.edges) {
+            const ea = Math.min(e.a, e.b), eb = Math.max(e.a, e.b);
+            if (ea === a && eb === b) return e;
+        }
+        return null;
+    }
+
+    function dijkstra(startIdx, endIdx) {
+        // Simple Dijkstra on pillar graph
+        const N = state.pillars.length;
+        const dist = new Float64Array(N).fill(Infinity);
+        const prev = new Int32Array(N).fill(-1);
+        const used = new Uint8Array(N);
+        dist[startIdx] = 0;
+        for (let it = 0; it < N; it++) {
+            let u = -1, best = Infinity;
+            for (let i = 0; i < N; i++) if (!used[i] && dist[i] < best) {
+                best = dist[i];
+                u = i;
+            }
+            if (u === -1 || u === endIdx) break;
+            used[u] = 1;
+            // neighbors
+            for (const e of neighborEdges(u)) {
+                const v = e.a === u ? e.b : e.a;
+                const w = congestionWeight(e);
+                const nd = dist[u] + w;
+                if (nd < dist[v]) {
+                    dist[v] = nd;
+                    prev[v] = u;
+                }
+            }
+        }
+        if (prev[endIdx] === -1) return null;
+        const path = [];
+        for (let v = endIdx; v !== -1; v = prev[v]) path.push(v);
+        path.reverse();
+        return path;
+    }
+
+    function neighborEdges(pIdx) {
+        const res = [];
+        for (const e of state.edges) {
+            if (e.a === pIdx || e.b === pIdx) res.push(e);
+        }
+        return res;
+    }
+
+    // Ensure each node has a 24h profile; batteries get capacity and SoC.
+    function ensureProfiles() {
+        for (const n of state.nodes) {
+            if (n.type === NodeType.Battery) {
+                n.energyCap = n.energyCap ?? (n.maxPower ?? 40) * 4; // ~4h battery by default
+                n.soc = Math.max(0, Math.min(n.energyCap, n.soc ?? n.energyCap / 2));
+                n.pMax = n.maxPower ?? 40;
+                continue;
+            }
+            if (!n.profile || !Array.isArray(n.profile)) {
+                const p = n.power || 0;
+                n.profile = Array(24).fill(p);
+            }
+        }
+    }
+
+    function setHourPowers(h) {
+        for (const n of state.nodes) {
+            if (n.type === NodeType.Battery) {
+                n.power = 0;
+                continue;
+            }
+            if (n.profile) {
+                const idx = h % n.profile.length;
+                n.power = n.profile[idx];
+                n.maxPower = Math.max(n.maxPower ?? Math.abs(n.power), Math.abs(n.profile[idx]));
+            }
+        }
+    }
+
+    // Greedy per-hour battery dispatch with round-trip efficiency and SoC caps.
+    function applyBatteryDispatch(dtHours) {
+        // Compute net (generators & loads only)
+        let totalSup = 0, totalDem = 0;
+        for (const n of state.nodes) {
+            if (n.type === NodeType.Battery) continue;
+            if (n.power > 0) totalSup += n.power;
+            if (n.power < 0) totalDem += -n.power;
+        }
+        const net = totalSup - totalDem;
+        const batts = state.nodes.filter(n => n.type === NodeType.Battery);
+        if (!batts.length) return;
+
+        if (net > 0) { // surplus → charge
+            let remain = net * dtHours; // energy to absorb this hour
+            for (const b of batts) {
+                const eRoom = Math.max(0, (b.energyCap ?? 0) - (b.soc ?? 0));
+                const eByP = (b.pMax ?? 0) * dtHours;
+                const takeE = Math.min(eRoom, eByP, remain * W.battEtaCharge);
+                const p = takeE / dtHours;
+                b.power = -p;                          // appears as demand
+                b.soc = (b.soc ?? 0) + takeE;          // store after charge efficiency
+                remain -= takeE / W.battEtaCharge;     // account for input energy
+                if (remain <= 1e-9) break;
+            }
+        } else if (net < 0) { // deficit → discharge
+            let need = (-net) * dtHours; // energy shortfall
+            for (const b of batts) {
+                const eAvail = Math.max(0, (b.soc ?? 0));
+                const eByP = (b.pMax ?? 0) * dtHours;
+                const deliverE = Math.min(eAvail * W.battEtaDisch, eByP, need);
+                const p = deliverE / dtHours;
+                b.power = +p;                         // appears as supply
+                b.soc = (b.soc ?? 0) - (deliverE / W.battEtaDisch);
+                need -= deliverE;
+                if (need <= 1e-9) break;
+            }
+        } else {
+            for (const b of batts) b.power = 0;
+        }
+    }
+
+    // Run H hours and accumulate losses/usage
+    function simulateDay(hours) {
+        ensureProfiles();
+
+        const H = hours, dt = W.dtHours;
+        const usage = new Map();
+        let totalLossEnergy = 0;
+        const lossSeries = []; // loss power v každé hodině
+
+        // reset SoC na start
+        for (const b of state.nodes) if (b.type === NodeType.Battery) {
+            b.soc = Math.max(0, Math.min(b.energyCap ?? 0, b.soc ?? (b.energyCap ?? 0) / 2));
+        }
+
+        for (let h = 0; h < H; h++) {
+            setHourPowers(h);
+            applyBatteryDispatch(dt);
+
+            const oldFlag = W.disableBatteryAutoDispatch;
+            W.disableBatteryAutoDispatch = true;
+            routeOnly();
+            W.disableBatteryAutoDispatch = oldFlag;
+
+            // per-edge accounting
+            for (const e of state.edges) {
+                const id = e.id;
+                const f = Math.abs(state.flows.get(id) || 0);
+                const cap = edgeCapacity(e);
+                const R = edgeResistance(e);
+                const u = f / cap;
+
+                let rec = usage.get(id);
+                if (!rec) {
+                    rec = {energy: 0, loss: 0, maxUtil: 0, hoursOver: 0};
+                    usage.set(id, rec);
+                }
+                rec.energy += f * dt;
+                rec.loss += R * f * f * dt;
+                rec.maxUtil = Math.max(rec.maxUtil, u);
+                if (u > 1.0) rec.hoursOver += dt;
+            }
+
+            // network loss power tuto hodinu
+            let L = 0;
+            for (const e of state.edges) {
+                const I = state.flows.get(e.id) || 0;
+                const R = edgeResistance(e);
+                L += R * I * I;
+            }
+            lossSeries.push(L);
+            totalLossEnergy += L * dt;
+        }
+
+        state.edgeUsage = usage;
+        // přidám sérii do state pro graf
+        state.daySeries = {lossPower: lossSeries, H, dt};
+
+        return {avgLossPower: totalLossEnergy / (H * dt), usage, lossSeries};
+    }
+
+    async function rebalanceOverloads(maxRounds = 2, peel = W.flowChunk / 2) {
+        // build a quick index of overloaded edges
+        const hot = state.edges.filter(e => utilization(e) > 1.0);
+        if (!hot.length) return;
+
+        // For each hot edge, try to reroute a small chunk of its flow via an alternate path
+        // Heuristic: pick the nearer endpoint to nearby supplies/demands depending on net direction.
+        for (let round = 0; round < maxRounds; round++) {
+            let improved = false;
+
+            for (const e of hot) {
+                const f = state.flows.get(getEdgeKey(e)) || 0; // signed
+                const dirAB = f > 0; // predominant direction a->b if positive
+                const src = dirAB ? e.a : e.b;
+                const dst = dirAB ? e.b : e.a;
+
+                // temporarily reduce flow on this edge by 'peel' in the predominant direction
+                const cur = state.flows.get(getEdgeKey(e)) || 0;
+                if (Math.abs(cur) < 1e-9) continue;
+                const delta = Math.min(peel, Math.abs(cur)) * Math.sign(cur);
+                state.flows.set(getEdgeKey(e), cur - delta);
+
+                // Find an alternate path from src to dst that avoids the hot edge
+                const alt = dijkstraAvoid(src, dst, e); // you’ll add this tiny helper below
+                if (alt && alt.length > 1) {
+                    // add the peeled flow along the alternate path, preserving sign
+                    addFlowOnPath(alt, Math.abs(delta));
+                    improved = true;
+                } else {
+                    // couldn’t find better path; put it back
+                    state.flows.set(getEdgeKey(e), cur);
+                }
+            }
+
+            if (!improved) break;
+        }
+    }
+
+    // Dijkstra that ignores a specific edge (by id)
+    function dijkstraAvoid(startIdx, endIdx, avoidEdge) {
+        const N = state.pillars.length;
+        const dist = new Float64Array(N).fill(Infinity);
+        const prev = new Int32Array(N).fill(-1);
+        const used = new Uint8Array(N);
+        dist[startIdx] = 0;
+
+        for (let it = 0; it < N; it++) {
+            let u = -1, best = Infinity;
+            for (let i = 0; i < N; i++) if (!used[i] && dist[i] < best) { best = dist[i]; u = i; }
+            if (u === -1) break;
+            used[u] = 1;
+            if (u === endIdx) break;
+
+            // scan neighbors by iterating edges
+            for (const e of state.edges) {
+                if (e.id === avoidEdge.id) continue;
+                let v = -1;
+                if (e.a === u) v = e.b;
+                else if (e.b === u) v = e.a;
+                else continue;
+
+                const w = congestionWeight(e); // same weight you already use
+                if (dist[u] + w < dist[v]) { dist[v] = dist[u] + w; prev[v] = u; }
+            }
+        }
+
+        if (prev[endIdx] === -1) return null;
+        const path = [];
+        for (let v = endIdx; v !== -1; v = prev[v]) path.push(v);
+        path.reverse();
+        return path;
+    }
+
+    function routeOnly() {
+        // Route flows from supplies (power > 0) to demands (power < 0)
+        clearFlows();
+
+        const supplies = [];
+        const demands = [];
+        let totalSup = 0, totalDem = 0;
+
+        // Collect current node powers (including batteries as set by caller)
+        for (const n of state.nodes) {
+            if (n.power > 0) {
+                supplies.push({node: n, remain: n.power});
+                totalSup += n.power;
+            }
+            if (n.power < 0) {
+                demands.push({node: n, remain: -n.power});
+                totalDem += -n.power;
+            }
+        }
+
+        // If NOT in time-sim, we let the old “instant” battery dispatch run (your original logic).
+        if (!W.disableBatteryAutoDispatch) {
+            const net = totalSup - totalDem; // >0 surplus, <0 deficit
+            const batts = state.nodes.filter(n => n.type === NodeType.Battery);
+            if (batts.length) {
+                if (net < 0) { // deficit: discharge
+                    let need = -net;
+                    for (const b of batts) {
+                        const out = Math.min(b.maxPower, need);
+                        b.power = out;
+                        if (out > 0) {
+                            supplies.push({node: b, remain: out});
+                            totalSup += out;
+                        }
+                        need -= out;
+                        if (need <= 0) break;
+                    }
+                } else if (net > 0) { // surplus: charge
+                    let absorb = net;
+                    for (const b of batts) {
+                        const take = Math.min(b.maxPower, absorb);
+                        b.power = -take;
+                        if (take > 0) {
+                            demands.push({node: b, remain: take});
+                            totalDem += take;
+                        }
+                        absorb -= take;
+                        if (absorb <= 0) break;
+                    }
+                } else {
+                    for (const b of batts) b.power = 0;
+                }
+            }
+        }
+
+        // Prioritize larger demands
+        demands.sort((a, b) => b.remain - a.remain);
+
+        // Simple iterative routing
+        let iters = 0;
+        while (iters++ < W.maxSolverIters) {
+            let progress = false;
+            for (const d of demands) {
+                if (d.remain <= 0) continue;
+                let bestDist = Infinity, bestPath = null, bestSupply = null;
+                for (const s of supplies) {
+                    if (s.remain <= 0) continue;
+                    const path = dijkstra(d.node.pillarId, s.node.pillarId);
+                    if (!path) continue;
+                    let dist = 0;
+                    for (let i = 0; i < path.length - 1; i++) {
+                        const e = findEdgeBetween(path[i], path[i + 1]);
+                        dist += congestionWeight(e);
+                    }
+                    if (dist < bestDist) {
+                        bestDist = dist;
+                        bestPath = path;
+                        bestSupply = s;
+                    }
+                }
+                if (bestPath) {
+                    const q = Math.min(W.flowChunk, d.remain, bestSupply.remain);
+                    addFlowOnPath(bestPath, q);
+                    d.remain -= q;
+                    bestSupply.remain -= q;
+                    progress = true;
+                }
+            }
+            if (!progress) break;
+        }
+
+        // Unmet = residual demand
+        let unmet = 0;
+        for (const d of demands) unmet += d.remain;
+        state.lastRouting = {unmet, totalSup, totalDem};
+        rebalanceOverloads(2, W.flowChunk / 2);
+    }
+
+    // Hrubá délka v normalizovaných souřadnicích (už máš ux/uy u pillars)
+    function _edgeLen(e) {
+        const pa = state.pillars[e.a], pb = state.pillars[e.b];
+        const dx = (pa.ux ?? 0) - (pb.ux ?? 0), dy = (pa.uy ?? 0) - (pb.uy ?? 0);
+        return Math.hypot(dx, dy);
+    }
+
+    // Zkusit odebrat jednu hranu a přijmout jen pokud se skóre nezhorší víc než tol
+    async function _tryRemoveEdge(e, curScore, tol) {
+        const snap = captureState();
+        // vyhoď hranu
+        const idx = state.edges.findIndex(x => x.id === e.id);
+        if (idx < 0) return {accepted: false, score: curScore};
+        state.edges.splice(idx, 1);
+
+        // přeroutuj a spočítej nové skóre
+        routeOnly();
+        const newScore = evaluateSolution();
+
+        // přijmi pokud je lepší, nebo zhoršení v rámci tolerance tol
+        if (newScore <= curScore + tol) {
+            return {accepted: true, score: newScore};
+        } else {
+            restoreState(snap);
+            return {accepted: false, score: curScore};
+        }
+    }
+
+    // Post-processing: odebírá zbytečné hrany dokud to zlepšuje skóre
+    async function pruneNetwork(opts = {}) {
+        const {
+            maxPasses = 4,
+            tol = 0.0,             // striktně nenecháme zhoršit (dej třeba 5 pokud chceš tolerovat mírné zhoršení)
+            preferLowFlow = true,  // řazení kandidátů
+        } = opts;
+
+        // jistota – mít aktuální skóre podle nejlepšího stavu
+        routeOnly();
+        let curScore = evaluateSolution();
+
+        for (let pass = 0; pass < maxPasses; pass++) {
+            // seřaď kandidáty: nejdřív nízký průtok, dlouhé, nízká úroveň
+            const withFlow = state.edges.map(e => {
+                const f = state.flows.get(e.id) || 0;
+                return {e, flow: Math.abs(f), len: _edgeLen(e), lvl: (e.level || 0)};
+            });
+
+            withFlow.sort((a, b) => {
+                if (preferLowFlow && a.flow !== b.flow) return a.flow - b.flow;    // menší průtok dřív
+                if (a.len !== b.len) return b.len - a.len;                          // delší dřív
+                return a.lvl - b.lvl;                                              // nižší level dřív
+            });
+
+            let improved = false;
+
+            for (const cand of withFlow) {
+                const res = await _tryRemoveEdge(cand.e, curScore, tol);
+                if (res.accepted) {
+                    curScore = res.score;
+                    improved = true;
+                }
+            }
+
+            if (!improved) break; // konec, nic víc nešlo bezpečně odebrat
+        }
+
+        // po prořezu znova aktualizuj metriky
+        routeOnly();
+    }
+
+    async function runSolve() {
+        if (state.solving) return;
+        state.solving = true;
+        const btn = document.getElementById('btn-solve');
+        const prev = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = 'Solving…';
+
+        // Initialize solver state with simulated annealing
+        state.solverState = {
+            iteration: 0,
+            bestScore: Infinity,
+            bestState: null,
+            currentScore: Infinity,
+            temperature: W.solverTemperature,
+            history: [],
+            accepted: 0,
+            rejected: 0
+        };
+
+        // Evaluate initial state
+        routeOnly();
+        const initialScore = evaluateSolution();
+        state.solverState.bestScore = initialScore;
+        state.solverState.currentScore = initialScore;
+        state.solverState.bestState = captureState();
+
+        // Run optimization loop with simulated annealing
+        for (let i = 0; i < W.solverIterations; i++) {
+            state.solverState.iteration = i;
+            state.solverState.temperature *= W.solverCooling;
+
+            // Save current state in case we need to revert
+            const beforeState = captureState();
+            const beforeScore = state.solverState.currentScore;
+
+            // Try a random mutation
+            const mutationType = Math.random();
+            if (mutationType < 0.3) {
+                // 30% - Add a shortcut edge between distant high-traffic nodes
+                await addShortcutEdge();
+            } else if (mutationType < 0.5) {
+                // 20% - Remove underutilized edge
+                await removeUnderutilizedEdge();
+            } else if (mutationType < 0.7) {
+                // 20% - Upgrade most congested edge
+                await upgradeCongestedEdge();
+            } else if (mutationType < 0.85) {
+                // 15% - Downgrade underutilized edge to save cost
+                await downgradeEdge();
+            } else {
+                // 15% - Add intermediate pillar to split long edge
+                await addIntermediatePillar();
+            }
+
+            // Evaluate new solution
+            routeOnly();
+            const newScore = evaluateSolution();
+            state.solverState.history.push(newScore);
+
+            // Simulated annealing acceptance criteria
+            const delta = newScore - beforeScore;
+            const accept = delta < 0 || Math.random() < Math.exp(-delta / state.solverState.temperature);
+
+            if (accept) {
+                state.solverState.currentScore = newScore;
+                state.solverState.accepted++;
+
+                // Update best if this is better
+                if (newScore < state.solverState.bestScore) {
+                    state.solverState.bestScore = newScore;
+                    state.solverState.bestState = captureState();
+                }
+            } else {
+                // Reject: revert to previous state
+                restoreState(beforeState);
+                state.solverState.rejected++;
+            }
+
+            // Live update every few iterations
+            if (i % 3 === 0) {
+                updateMetrics();
+                draw();
+                await new Promise(resolve => setTimeout(resolve, 0));
+            }
+        }
+
+        // Restore best solution found
+        if (state.solverState.bestState) {
+            restoreState(state.solverState.bestState);
+            routeOnly();
+        }
+
+        await pruneNetwork({maxPasses: 4, tol: 0.0, preferLowFlow: true});
+
+        state.solving = false;
+        btn.disabled = false;
+        btn.textContent = prev || 'Solve';
+        updateMetrics();
+        draw();
+    }
+
+    function objectiveBreakdown() {
+        // Záměrně jen ty části, které máš vždy: unmet, overloads, losses, price.
+        const s = computeStatus();
+        const losses = (state.daySeries && Array.isArray(state.daySeries.lossPower))
+            ? state.daySeries.lossPower.reduce((a, b) => a + b, 0) / (state.daySeries.lossPower.length || 1)
+            : totalLoss(); // average loss power
+
+        const price = changePrice();
+
+        // Váhy/konverze – držíme konzistenci s evaluateSolution
+        const W_UNMET = 1e9;
+        const W_OVLD = 1e6;
+
+        // Pokud používáš „shadow price“ pro losses, nastav si W.lossShadowValue; jinak fallback:
+        const LOSS_VALUE = (W.lossShadowValue != null)
+            ? W.lossShadowValue
+            : (W.W_LOSS != null ? W.W_LOSS : 1000);
+
+        const parts = {
+            Unmet: s.unmet * W_UNMET,
+            Overloads: s.overloads * W_OVLD,
+            Losses: losses * LOSS_VALUE,
+            Build: price
+        };
+
+        // normalizace na % z kladného součtu (0 ochrany)
+        const total = Object.values(parts).reduce((a, b) => a + Math.max(0, b), 0) || 1;
+        const pct = Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, 100 * Math.max(0, v) / total]));
+
+        return {parts, pct, total};
+    }
+
+    function ensureAnalyticsUI(){
+        if (document.getElementById('analyticsPanel')) return;
+        const wrap = document.createElement('div');
+        wrap.id = 'analyticsPanel';
+        wrap.style.cssText = 'margin-top:8px;border-top:1px solid #2b3142;padding:8px 0;color:#cfd8ea;font:12px/1.4 system-ui,Segoe UI,Roboto,Arial';
+        wrap.innerHTML = `
+    <div id="makeof" style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:8px;"></div>
+    <div style="display:flex;align-items:center;gap:8px">
+      <div style="white-space:nowrap">Daily goodness</div>
+      <canvas id="lossChart" height="56" style="flex:1;border:1px solid #2b3142;border-radius:6px;background:#0f1420"></canvas>
+    </div>
+  `;
+        // přilepím to na konec pravého panelu, nebo na body když nic nemáš
+        const right = document.getElementById('right') || document.body;
+        right.appendChild(wrap);
+    }
+
+    function renderMakeOf(){
+        ensureAnalyticsUI();
+        const { parts, pct } = objectiveBreakdown();
+        const box = document.getElementById('makeof');
+        const fmt = (x)=> (Math.abs(x) >= 1000 ? x.toFixed(0) : x.toFixed(1));
+        box.innerHTML = '';
+        for (const key of ['Unmet','Overloads','Losses','Build']){
+            const item = document.createElement('div');
+            item.style.cssText='background:#121a2a;border:1px solid #2b3142;border-radius:8px;padding:8px';
+            const p = pct[key] ?? 0;
+            const v = parts[key] ?? 0;
+            item.innerHTML = `<div style="color:#9fb2d3">${key}</div>
+                      <div style="font-weight:600">${fmt(v)}</div>
+                      <div style="height:4px;background:#1f2940;border-radius:4px;margin-top:6px;overflow:hidden">
+                        <div style="height:100%;width:${Math.min(100,Math.max(0,p))}%;background:#2ad39b"></div>
+                      </div>
+                      <div style="margin-top:4px;color:#8aa0c4">${p.toFixed(1)}%</div>`;
+            box.appendChild(item);
+        }
+    }
+
+    function renderLossChart(){
+        ensureAnalyticsUI();
+        const cv = document.getElementById('lossChart');
+        // auto-šířka podle kontejneru
+        const r = cv.getBoundingClientRect();
+        const targetW = Math.max(320, Math.floor((r.width || cv.parentElement.clientWidth || 600)));
+        if (cv.width !== targetW) cv.width = targetW;
+
+        const ctx = cv.getContext('2d');
+        ctx.clearRect(0,0,cv.width,cv.height);
+
+        const series = (state.daySeries && Array.isArray(state.daySeries.lossPower)) ? state.daySeries.lossPower.slice() : [0];
+        const eps = 1e-6;
+        const inv = series.map(v => 1 / (v + eps)); // „dobrost“ = 1/loss
+        const minV = Math.min(...inv), maxV = Math.max(...inv);
+        const pad = 6, Wc = cv.width - pad*2, Hc = cv.height - pad*2;
+
+        // osa baseline
+        ctx.strokeStyle = '#1f2940'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(pad, cv.height - pad); ctx.lineTo(cv.width - pad, cv.height - pad); ctx.stroke();
+
+        // křivka
+        ctx.strokeStyle = '#2ad39b'; ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let i=0;i<inv.length;i++){
+            const x = pad + (inv.length===1 ? 0 : (i/(inv.length-1))*Wc);
+            const y = pad + Hc * (1 - (inv[i]-minV) / ((maxV - minV) || 1));
+            if (i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+        }
+        ctx.stroke();
+
+        // drobná výplň pro čitelnost
+        ctx.fillStyle = 'rgba(42,211,155,0.12)';
+        ctx.lineTo(pad+Wc, cv.height - pad);
+        ctx.lineTo(pad, cv.height - pad);
+        ctx.closePath();
+        ctx.fill();
+    }
+    function refreshAnalyticsUI(){
+        renderMakeOf();
+        renderLossChart();
+    }
+
+
+    async function addShortcutEdge() {
+        const N = state.pillars.length;
+        if (N < 3) return;
+
+        const K = Math.max(3, W.kNearest | 0);       // kolik sousedů zkoušet
+        const L_MAX = (W.shortcutMaxLen ?? 0.35);  // tvrdý limit na norm. délku
+        const p_escape = 0.08;                     // 8 % šance zkusit delší kandidát
+
+        // vyber náhodný uzel a seřaď jeho sousedy podle vzdálenosti
+        const u = Math.floor(Math.random() * N);
+        const dists = [];
+        for (let v = 0; v < N; v++) if (v !== u) {
+            const dummy = {a: u, b: v};
+            dists.push({v, len: _normLen(dummy)});
+        }
+        dists.sort((a, b) => a.len - b.len);
+
+        // projdi K nejbližších (+ případný „escape“ delší)
+        const choices = dists.slice(0, K);
+        if (Math.random() < p_escape) {
+            // přidej jeden delší náhodný kandidát (ale ne delší než 2× limit)
+            const far = dists[Math.min(dists.length - 1, K + Math.floor(Math.random() * 6))];
+            if (far) choices.push(far);
+        }
+
+        let best = null, bestScore = -Infinity;
+        for (const cand of choices) {
+            const a = Math.min(u, cand.v), b = Math.max(u, cand.v);
+            if (findEdgeBetween(a, b)) continue;
+
+            // respektuj tvrdý délkový limit, kromě „escape“ větve
+            if (cand.len > L_MAX && cand !== choices[choices.length - 1]) continue;
+
+            // jednoduché skóre: delší (v rámci limitu) může být lepší zkratka,
+            // ale potrestané superdlouhé hrany
+            const score = cand.len - _longPenalty(cand.len, (W.edgeLongThresh ?? 0.18), (W.edgeLongPenaltyK ?? 3500)) / 1e5;
+            if (score > bestScore) {
+                bestScore = score;
+                best = cand.v;
+            }
+        }
+
+        if (best != null) {
+            state.edges.push({
+                id: newId('E'),
+                a: Math.min(u, best),
+                b: Math.max(u, best),
+                level: 0
+            });
+        }
+    }
+
+    async function removeUnderutilizedEdge() {
+        if (state.edges.length <= state.pillars.length - 1) return; // Keep minimum spanning tree
+
+        // Find edge with lowest utilization
+        let minUtil = Infinity;
+        let minIdx = -1;
+
+        for (let i = 0; i < state.edges.length; i++) {
+            const e = state.edges[i];
+            const u = utilization(e);
+
+            // Check if removing this edge would disconnect the graph
+            const testEdges = state.edges.filter((_, idx) => idx !== i);
+            if (!isGraphConnected(testEdges)) continue;
+
+            if (u < minUtil) {
+                minUtil = u;
+                minIdx = i;
+            }
+        }
+
+        if (minIdx >= 0 && minUtil < 0.15) {
+            state.edges.splice(minIdx, 1);
+        }
+    }
+
+    async function upgradeCongestedEdge() {
+        // Find most congested edge
+        let maxUtil = 0;
+        let worstEdge = null;
+
+        for (const e of state.edges) {
+            const u = utilization(e);
+            if (u > maxUtil) {
+                maxUtil = u;
+                worstEdge = e;
+            }
+        }
+
+        if (!worstEdge || maxUtil < 0.7) return;
+
+        const maxPillarLvl = W.pillarLevelCaps.length - 1;
+        const maxEdgeLvl = W.edgeLevelCaps.length - 1;
+
+        const pa = state.pillars[worstEdge.a];
+        const pb = state.pillars[worstEdge.b];
+
+        // Randomly choose what to upgrade
+        const choice = Math.random();
+        if (choice < 0.33 && pa.level < maxPillarLvl) {
+            pa.level++;
+        } else if (choice < 0.66 && pb.level < maxPillarLvl) {
+            pb.level++;
+        } else if ((worstEdge.level || 0) < maxEdgeLvl) {
+            worstEdge.level = (worstEdge.level || 0) + 1;
+        }
+    }
+
+    async function downgradeEdge() {
+        // Find overinvested edge (high level but low utilization)
+        let bestCandidate = null;
+        let bestWaste = -Infinity;
+
+        for (const e of state.edges) {
+            const level = e.level || 0;
+            if (level === 0) continue;
+
+            const u = utilization(e);
+            const waste = level - u; // High level but low usage = waste
+
+            if (waste > bestWaste && u < 0.5) {
+                bestWaste = waste;
+                bestCandidate = e;
+            }
+        }
+
+        if (bestCandidate) {
+            bestCandidate.level = Math.max(0, (bestCandidate.level || 0) - 1);
+        }
+
+        // Also try downgrading pillars
+        if (Math.random() < 0.5) {
+            const p = state.pillars[Math.floor(Math.random() * state.pillars.length)];
+            if (p.level > 0) p.level--;
+        }
+    }
+
+    async function addIntermediatePillar() {
+        // Find longest heavily-used edge and split it
+        let longestEdge = null;
+        let maxScore = -Infinity;
+
+        for (const e of state.edges) {
+            const pa = state.pillars[e.a];
+            const pb = state.pillars[e.b];
+            const len = Math.hypot((pa.ux || 0) - (pb.ux || 0), (pa.uy || 0) - (pb.uy || 0));
+            const u = utilization(e);
+            const score = len * (1 + u); // Long + high traffic = good candidate
+
+            if (len > 0.15 && score > maxScore) {
+                maxScore = score;
+                longestEdge = e;
+            }
+        }
+
+        if (!longestEdge) return;
+
+        // Create intermediate pillar
+        const pa = state.pillars[longestEdge.a];
+        const pb = state.pillars[longestEdge.b];
+        const newPillar = {
+            id: newId('P'),
+            ux: ((pa.ux || 0) + (pb.ux || 0)) / 2,
+            uy: ((pa.uy || 0) + (pb.uy || 0)) / 2,
+            cx: 0,
+            cy: 0,
+            level: 0
+        };
+
+        state.pillars.push(newPillar);
+        positionPillars();
+        const newIdx = state.pillars.length - 1;
+
+        // Replace long edge with two shorter edges
+        const edgeIdx = state.edges.indexOf(longestEdge);
+        state.edges.splice(edgeIdx, 1);
+
+        state.edges.push({
+            id: newId('E'),
+            a: Math.min(longestEdge.a, newIdx),
+            b: Math.max(longestEdge.a, newIdx),
+            level: 0
+        });
+        state.edges.push({
+            id: newId('E'),
+            a: Math.min(longestEdge.b, newIdx),
+            b: Math.max(longestEdge.b, newIdx),
+            level: 0
+        });
+
+        // Reconnect any nodes that were closest to the removed edge
+        for (const node of state.nodes) {
+            connectNodeToNearestPillar(node);
+        }
+        state.connectors = [];
+        for (const node of state.nodes) {
+            state.connectors.push({nodeId: node.id, pillarId: node.pillarId});
+        }
+    }
+
+    function isGraphConnected(edges) {
+        // Check if graph is connected using DFS
+        if (edges.length === 0) return state.pillars.length <= 1;
+
+        const N = state.pillars.length;
+        const adj = Array.from({length: N}, () => []);
+
+        for (const e of edges) {
+            adj[e.a].push(e.b);
+            adj[e.b].push(e.a);
+        }
+
+        const visited = new Array(N).fill(false);
+        const stack = [0];
+        visited[0] = true;
+        let count = 1;
+
+        while (stack.length > 0) {
+            const u = stack.pop();
+            for (const v of adj[u]) {
+                if (!visited[v]) {
+                    visited[v] = true;
+                    count++;
+                    stack.push(v);
+                }
+            }
+        }
+
+        return count === N;
+    }
+
+    function evaluateSolution() {
+        const status = computeStatus(); // has {unmet, overloads}
+        const losses = totalLoss();
+        const price = changePrice();
+
+        // Lexicographic-ish weighting to enforce priorities
+        const W_UNMET = 1e9;      // unmet dominates everything
+        const W_OVLD = 1e6;      // then overload count
+        const W_LOSS = 1e3;      // then electrical losses
+        const W_PRICE = 1.0;      // then change price
+
+        return (status.unmet * W_UNMET) +
+            (status.overloads * W_OVLD) +
+            (losses * W_LOSS) +
+            (price * W_PRICE);
+    }
+
+    // Snapshot minimal mutable state so SA can revert/keep best
+    function captureState() {
+        return {
+            pillars: state.pillars.map(p => ({...p})),          // id, ux, uy, cx, cy, level
+            edges: state.edges.map(e => ({...e})),              // id, a, b, level
+            nodes: state.nodes.map(n => ({...n})),              // id, type, x, y, power, maxPower, pillarId
+            connectors: state.connectors.map(c => ({...c})),    // nodeId, pillarId
+        };
+    }
+
+    function restoreState(snap) {
+        state.pillars = snap.pillars.map(p => ({...p}));
+        state.edges = snap.edges.map(e => ({...e}));
+        state.nodes = snap.nodes.map(n => ({...n}));
+        state.connectors = snap.connectors.map(c => ({...c}));
+
+        // Recompute pixel positions from normalized coords in case view changed
+        positionPillars();
+
+        // Flows are derived; recompute when needed
+        state.flows = new Map();
+    }
+
+    function greedyUpgradeLoop(limitSteps = W.solverUpgradeSteps) {
+        const maxPillarLvl = W.pillarLevelCaps.length - 1;
+        const maxEdgeLvl = W.edgeLevelCaps.length - 1;
+        for (let step = 0; step < limitSteps; step++) {
+            const status = computeStatus();
+            if (status.unmet <= 0.001 && status.overloads === 0) break; // stable
+
+            // prioritize overloaded edges; if none but unmet exists, take most utilized edge
+            let target = null, bestScore = -Infinity;
+            for (const e of state.edges) {
+                const u = utilization(e);
+                const score = (u > 1 ? 1000 * u : (status.unmet > 0 ? u : -1));
+                if (score > bestScore) {
+                    bestScore = score;
+                    target = e;
+                }
+            }
+            if (!target) break;
+
+            // Try upgrading the weaker pillar first
+            const pa = state.pillars[target.a];
+            const pb = state.pillars[target.b];
+            let upgraded = false;
+            if (pa.level < maxPillarLvl || pb.level < maxPillarLvl) {
+                const pick = pa.level <= pb.level ? pa : pb;
+                pick.level++;
+                upgraded = true;
+            } else if ((target.level || 0) < maxEdgeLvl) {
+                target.level = (target.level || 0) + 1;
+                upgraded = true;
+            }
+            if (!upgraded) break; // nowhere to go
+
+            // Re-route after any upgrade
+            routeOnly();
+        }
+    }
+
+    function computeStatus(){
+        const flowMap = new Map();
+        for (const e of state.edges) flowMap.set(e.id, state.flows.get(e.id) || 0);
+
+        let overloads = 0;
+        for (const e of state.edges){
+            const f = Math.abs(flowMap.get(e.id) || 0);
+            if (f > edgeCapacity(e) + 1e-6) overloads++;
+        }
+
+        const unmet = Math.max(0, (state.lastRouting?.unmet) ?? 0);
+        return {overloads, unmet};
+    }
+
+    function totalLoss() {
+        if (!W.useTimeSeries) {
+            let L = 0;
+            for (const e of state.edges) {
+                const I = state.flows.get(e.id) || 0;
+                const R = edgeResistance(e);
+                L += R * I * I;
+            }
+            // jednorázový mód – smaž případnou starou sérii
+            state.daySeries = {lossPower: [L], H: 1, dt: 1};
+            return L;
+        }
+        const H = state.solving ? W.simHoursSolve : W.simHoursFinal;
+        const res = simulateDay(H);
+        return res.avgLossPower;
+    }
+
+
+    function _normLen(e) {
+        const pa = state.pillars[e.a], pb = state.pillars[e.b];
+        const dx = (pa.ux ?? 0) - (pb.ux ?? 0);
+        const dy = (pa.uy ?? 0) - (pb.uy ?? 0);
+        return Math.hypot(dx, dy); // 0..~1.4 v normalizovaných souřadnicích
+    }
+
+    function _longPenalty(len, thr, k) {
+        const over = Math.max(0, len - thr);
+        return k * over * over; // kvadratická penalizace po prahu
+    }
+
+    function changePrice() {
+        if (!state.baseline) return 0;
+
+        // Parametry – když nejsou v W, použij default
+        const EDGE_FIX = (W.edgeFixedCost ?? 1200);     // fixní cena za novou hranu
+        const EDGE_PER_LEN = (W.edgePerLength ?? 1600);     // cena za 1.0 norm. délky
+        const EDGE_LONG_THR = (W.edgeLongThresh ?? 0.18);    // práh „moc dlouhé“
+        const EDGE_LONG_K = (W.edgeLongPenaltyK ?? 3500);  // síla kvadratické penalizace
+
+        const baseP = new Map(state.baseline.pillars.map(p => [p.id, p.level]));
+        const baseE = new Map(state.baseline.edges.map(e => [e.id, e.level || 0]));
+        const baseEdgeIds = new Set(state.baseline.edges.map(e => e.id));
+
+        let price = 0;
+
+        // Pillar upgrady – zůstává tvoje exponenciální logika
+        for (const p of state.pillars) {
+            const baseLvl = baseP.get(p.id) ?? 0;
+            const curLvl = p.level || 0;
+            for (let lvl = baseLvl + 1; lvl <= curLvl; lvl++) {
+                price += W.upgradeCostBase * Math.pow(W.upgradeCostExponent, lvl);
+            }
+        }
+
+        // Edge upgrady – tvoje logika + vážení délkou (už tam máš), nechávám
+        for (const e of state.edges) {
+            const baseLvl = baseE.get(e.id) ?? 0;
+            const curLvl = e.level || 0;
+            if (curLvl > baseLvl) {
+                const len = _normLen(e);
+                const lenFactor = 1 + 2 * len;
+                for (let lvl = baseLvl + 1; lvl <= curLvl; lvl++) {
+                    price += W.edgeUpgradeCostBase * Math.pow(W.edgeUpgradeCostExponent, lvl) * lenFactor;
+                }
+            }
+        }
+
+        // NOVÉ hrany – fix + délka + kvadratická penalizace po prahu
+        for (const e of state.edges) {
+            if (!baseEdgeIds.has(e.id)) {
+                const len = _normLen(e);
+                price += (W.edgeAddCost ?? 50); // tvoje „malý poplatek za změnu“
+                price += EDGE_FIX;
+                price += EDGE_PER_LEN * len;
+                price += _longPenalty(len, EDGE_LONG_THR, EDGE_LONG_K);
+            }
+        }
+
+        return price;
+    }
+
+    function updateMetrics() {
+        let sup = 0, dem = 0;
+        for (const n of state.nodes) {
+            if (n.power > 0) sup += n.power;
+            if (n.power < 0) dem += -n.power;
+        }
+        const bal = sup - dem;
+        const status = computeStatus();
+        document.getElementById('m-sup').textContent = sup.toFixed(1);
+        document.getElementById('m-dem').textContent = dem.toFixed(1);
+        document.getElementById('m-bal').textContent = (bal >= 0 ? '+' : '') + bal.toFixed(1);
+        document.getElementById('m-loss').textContent = totalLoss().toFixed(1);
+        document.getElementById('m-ovl').textContent = status.overloads.toString();
+        document.getElementById('m-unmet').textContent = status.unmet.toFixed(1);
+        document.getElementById('m-price').textContent = changePrice().toFixed(1);
+        refreshAnalyticsUI();
+
+    }
+
+    function screenToWorld(evt) {
+        const rect = state.canvas.getBoundingClientRect();
+        const x = (evt.clientX - rect.left);
+        const y = (evt.clientY - rect.top);
+        return {x, y};
+    }
+
+    function pickPillar(x, y) {
+        const rMax = 10;
+        for (let i = 0; i < state.pillars.length; i++) {
+            const p = state.pillars[i];
+            const r = W.pillarRadiusBase + p.level * W.pillarRadiusPerLvl + 2;
+            if (Math.hypot(x - p.cx, y - p.cy) <= Math.max(r, rMax)) return i;
+        }
+        return -1;
+    }
+
+    function pickNode(x, y) {
+        for (let i = state.nodes.length - 1; i >= 0; i--) {
+            const n = state.nodes[i];
+            const size = nodeSize(n);
+            if (x >= n.x - size / 2 && x <= n.x + size / 2 && y >= n.y - size / 2 && y <= n.y + size / 2) return i;
+        }
+        return -1;
+    }
+
+    function onMouseMove(evt) {
+        const {x, y} = screenToWorld(evt);
+        const pIdx = pickPillar(x, y);
+        const nIdx = pIdx === -1 ? pickNode(x, y) : -1;
+        if (pIdx !== -1) {
+            state.hover = {kind: 'pillar', index: pIdx};
+        } else if (nIdx !== -1) {
+            state.hover = {kind: 'node', index: nIdx};
+        } else state.hover = null;
+        updateHoverInfo();
+    }
+
+    function onClick(evt) {
+        const {x, y} = screenToWorld(evt);
+        if (evt.shiftKey) { // deletion
+            const nIdx = pickNode(x, y);
+            if (nIdx !== -1) {
+                const n = state.nodes[nIdx];
+                // remove connector
+                state.connectors = state.connectors.filter(c => c.nodeId !== n.id);
+                state.nodes.splice(nIdx, 1);
+                updateMetrics();
+                draw();
+                return;
+            }
+        }
+        if (state.tool === Tool.Select) {
+            const pIdx = pickPillar(x, y);
+            if (pIdx !== -1) {
+                const p = state.pillars[pIdx];
+                if (p.level < W.pillarLevelCaps.length - 1) p.level++;
+                updateMetrics();
+                draw();
+            }
+        } else {
+            // place asset snapped to nearest pillar
+            const defaults = {
+                [Tool.Charger]: {type: NodeType.Charger, power: -30},
+                [Tool.Battery]: {type: NodeType.Battery, power: 0, maxPower: 40},
+                [Tool.Solar]: {type: NodeType.Solar, power: 25},
+                [Tool.Wind]: {type: NodeType.Wind, power: 40},
+            };
+            const def = defaults[state.tool];
+            if (def) {
+                const node = {
+                    id: newId('N'),
+                    type: def.type,
+                    x,
+                    y,
+                    power: def.power,
+                    maxPower: def.maxPower ?? Math.abs(def.power),
+                    pillarId: null
+                };
+                assignNodeIcon(node);
+                connectNodeToNearestPillar(node);
+                state.nodes.push(node);
+                updateMetrics();
+                draw();
+            }
+        }
+    }
+
+    function onRightClick(evt) {
+        const {x, y} = screenToWorld(evt);
+        const pIdx = pickPillar(x, y);
+        if (pIdx !== -1) {
+            const p = state.pillars[pIdx];
+            if (p.level > 0) p.level--;
+            updateMetrics();
+            draw();
+        }
+    }
+
+    function nodeColor(n) {
+        switch (n.type) {
+            case NodeType.Generator:
+                return '#00d084';
+            case NodeType.Solar:
+                return '#ffd166';
+            case NodeType.Wind:
+                return '#8ee3f5';
+            case NodeType.Consumer:
+                return '#6fa8dc';
+            case NodeType.Charger:
+                return '#6fa8dc';
+            case NodeType.Battery:
+                return '#d65db1';
+            case NodeType.Substation:
+                return '#c9b6ff';
+            default:
+                return '#ffffff';
+        }
+    }
+
+    function nodeSize(n) {
+        const base = 10;
+        if (n.type === NodeType.Substation) return 14;
+        const mag = Math.abs(n.type === NodeType.Battery ? (n.maxPower || 30) : n.power);
+        let s = clamp(base + mag * 0.3, 10, 34);
+        if (n.type === NodeType.Consumer) {
+            const key = n.iconKey;
+            const factor = key === 'apartment' ? 2.0 : 1.6; // default homes to 1.6x
+            const cap = 34 * factor; // preserve proportional max size with scaling
+            s = Math.min(cap, s * factor);
+        }
+        return s;
+    }
+
+    function draw() {
+        const ctx = state.ctx;
+        ctx.clearRect(0, 0, state.view.w, state.view.h);
+
+        // Edges
+        ctx.lineCap = 'round';
+        for (const e of state.edges){
+            const a = state.pillars[e.a];
+            const b = state.pillars[e.b];
+            const f = Math.abs(state.flows.get(e.id) || 0);   // <<< ABS
+            const cap = edgeCapacity(e);
+            const u = cap > 0 ? (f / cap) : 0;
+
+            // base green
+            const baseW = 2 + (e.level || 0);
+            ctx.strokeStyle = '#39d98a';
+            ctx.lineWidth = baseW;
+            ctx.beginPath(); ctx.moveTo(a.cx, a.cy); ctx.lineTo(b.cx, b.cy); ctx.stroke();
+
+            // overload overlay (viditelný i na lvl-1)
+            let col = null;
+            if (u > 1.0) col = '#ff6b6b';
+            else if (u > 0.8) col = '#ffd166';
+            if (col){
+                ctx.strokeStyle = col;
+                ctx.lineWidth = Math.max(baseW + 1, 4);
+                ctx.beginPath(); ctx.moveTo(a.cx, a.cy); ctx.lineTo(b.cx, b.cy); ctx.stroke();
+            }
+        }
+
+        // Connectors
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = '#b6c2cf';
+        for (const c of state.connectors) {
+            const n = state.nodes.find(n => n.id === c.nodeId);
+            const p = state.pillars[c.pillarId];
+            if (!n || !p) continue;
+            ctx.beginPath();
+            ctx.moveTo(n.x, n.y);
+            ctx.lineTo(p.cx, p.cy);
+            ctx.stroke();
+        }
+
+        // Pillars
+        for (const p of state.pillars) {
+            const r = W.pillarRadiusBase + p.level * W.pillarRadiusPerLvl;
+            ctx.fillStyle = '#c9d1ff';
+            ctx.beginPath();
+            ctx.arc(p.cx, p.cy, r, 0, Math.PI * 2);
+            ctx.fill();
+            // ring
+            ctx.strokeStyle = '#94a3ff';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.arc(p.cx, p.cy, r + 2, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+
+        // Nodes
+        for (const n of state.nodes) {
+            const size = nodeSize(n);
+            const key = n.iconKey;
+            const img = key ? IMG[key] : null;
+            if (img && img.complete && img.naturalWidth > 0) {
+                // Draw image centered, preserve aspect ratio to fit into 'size'
+                const iw = img.naturalWidth, ih = img.naturalHeight;
+                const s = size / Math.max(iw, ih);
+                const w = iw * s, h = ih * s;
+                ctx.drawImage(img, n.x - w / 2, n.y - h / 2, w, h);
+            } else {
+                // Fallback: colored square
+                ctx.fillStyle = nodeColor(n);
+                ctx.strokeStyle = '#0b0f22';
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.rect(n.x - size / 2, n.y - size / 2, size, size);
+                ctx.fill();
+                ctx.stroke();
+            }
+        }
+
+        // Hover highlight
+        if (state.hover) {
+            if (state.hover.kind === 'pillar') {
+                const p = state.pillars[state.hover.index];
+                const r = W.pillarRadiusBase + p.level * W.pillarRadiusPerLvl + 5;
+                ctx.strokeStyle = '#4aa3ff';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.arc(p.cx, p.cy, r, 0, Math.PI * 2);
+                ctx.stroke();
+            } else if (state.hover.kind === 'node') {
+                const n = state.nodes[state.hover.index];
+                const s = nodeSize(n) + 6;
+                ctx.strokeStyle = '#4aa3ff';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(n.x - s / 2, n.y - s / 2, s, s);
+            }
+        }
+
+        // Solver status overlay
+        if (state.solving && state.solverState) {
+            const padding = 10;
+            const boxW = 300;
+            const boxH = 80;
+            const x = state.view.w - boxW - padding;
+            const y = padding;
+
+            // Semi-transparent background
+            ctx.fillStyle = 'rgba(24, 28, 47, 0.95)';
+            ctx.fillRect(x, y, boxW, boxH);
+            ctx.strokeStyle = '#4aa3ff';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(x, y, boxW, boxH);
+
+            // Text
+            ctx.fillStyle = '#dfe6f0';
+            ctx.font = '14px Inter, sans-serif';
+            ctx.fillText(`Iteration: ${state.solverState.iteration} / ${W.solverIterations}`, x + 10, y + 25);
+            ctx.fillText(`Best Score: ${state.solverState.bestScore.toFixed(1)}`, x + 10, y + 50);
+
+            // Progress bar
+            const progress = state.solverState.iteration / W.solverIterations;
+            ctx.fillStyle = '#2a3460';
+            ctx.fillRect(x + 10, y + 60, boxW - 20, 10);
+            ctx.fillStyle = '#4aa3ff';
+            ctx.fillRect(x + 10, y + 60, (boxW - 20) * progress, 10);
+        }
+    }
+
+    function updateHoverInfo() {
+        const el = document.getElementById('hover-info');
+        if (!state.hover) {
+            el.textContent = 'Hover something…';
+            return;
+        }
+        if (state.hover.kind === 'pillar') {
+            const p = state.pillars[state.hover.index];
+            el.textContent = `Pillar • level ${p.level}`;
+        } else {
+            const n = state.nodes[state.hover.index];
+            el.textContent = `Node ${n.type} • power ${n.power > 0 ? '+' : ''}${n.power.toFixed(1)}${n.type === NodeType.Battery ? ' (±' + n.maxPower + ')' : ''}`;
+        }
+    }
+
+    function loop() {
+        draw();
+        requestAnimationFrame(loop);
+    }
+
+    // Kick off
+    window.addEventListener('load', init);
+</script>
+</body>
+</html>
